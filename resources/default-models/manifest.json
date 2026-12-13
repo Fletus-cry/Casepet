@@ -1,0 +1,33 @@
+{
+  "models": [
+    {
+      "folder": "302305",
+      "id": "302305",
+      "name": "十四行诗 Sonetto",
+      "kind": "live2d"
+    },
+    {
+      "folder": "302901",
+      "id": "302901",
+      "name": "斯奈德 Schneider",
+      "kind": "spine"
+    },
+    {
+      "folder": "531701",
+      "id": "531701",
+      "name": "梅蕾尔 Merel",
+      "kind": "spine"
+    },
+    {
+      "folder": "302301-q",
+      "id": "302301-q",
+      "name": "十四行诗 Sonetto · Q版",
+      "kind": "spine"
+    },
+    {
+      "folder": "302301-uttu",
+      "id": "302301-uttu",
+      "name": "十四行诗 Sonetto · 尤提姆"
+    }
+  ]
+}

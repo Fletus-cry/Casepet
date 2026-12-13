@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Casepet</title>
+    <script src="./cubism/live2dcubismcore.min.js"></script>
+    <script src="./spine/spine-webgl.min.js"></script>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <canvas id="spine-stage"></canvas>
+    <div id="hud">
+      <div id="status" class="status"></div>
+      <section id="importer" class="panel hidden">
+        <header class="panel-head">
+          <strong>导入模型</strong>
+          <button id="close-importer" class="icon-btn" type="button" title="关闭">×</button>
+        </header>
+        <p class="panel-desc">
+          输入在线模型 ID 或 model3.json 资源链接；也可导入本地 Live2D 模型、Spine 文件夹或 ZIP（.skel + .atlas + 贴图）。
+        </p>
+        <input id="model-input" type="text" spellcheck="false" placeholder="模型 ID 或 model3.json 链接" />
+        <div class="btn-row">
+          <button id="import-btn" class="primary" type="button">导入</button>
+          <button id="local-file-btn" type="button">本地文件</button>
+          <button id="local-folder-btn" type="button">本地文件夹</button>
+        </div>
+        <div class="btn-row compact-row">
+          <button id="batch-folder-btn" type="button">批量导入文件夹</button>
+          <button id="batch-files-btn" type="button">批量导入文件</button>
+        </div>
+        <p id="importer-msg" class="msg"></p>
+      </section>
+      <section id="options-panel" class="panel options-panel hidden">
+        <header class="panel-head options-head">
+          <div class="brand">
+            <span class="brand-title">Casepet</span>
+            <span id="brand-version" class="brand-version">v2.0</span>
+          </div>
+          <button id="close-options" class="icon-btn" type="button" title="关闭">×</button>
+        </header>
+        <div class="panel-scroll">
+        <div class="option-row">
+          <span>缩放</span>
+          <span id="scale-value" class="scale-value">100%</span>
+        </div>
+        <div class="scale-row">
+          <button id="scale-minus" class="scale-step" type="button" title="缩小 10%">−</button>
+          <input
+            id="scale-slider"
+            class="scale-slider"
+            type="range"
+            min="10"
+            max="500"
+            step="1"
+            value="100"
+            aria-label="桌宠缩放"
+          />
+          <button id="scale-plus" class="scale-step" type="button" title="放大 10%">+</button>
+        </div>
+        <div class="option-row">
+          <span>模型速度</span>
+          <span id="speed-value" class="scale-value">1x</span>
+        </div>
+        <div class="scale-row">
+          <button id="speed-minus" class="scale-step" type="button" title="减速">−</button>
+          <input
+            id="speed-slider"
+            class="scale-slider"
+            type="range"
+            min="1"
+            max="19"
+            step="1"
+            value="10"
+            aria-label="模型播放速度"
+          />
+          <button id="speed-plus" class="scale-step" type="button" title="加速">+</button>
+        </div>
+        <div class="option-row option-toggle-row">
+          <label for="visible-toggle">
+            <input id="visible-toggle" type="checkbox" checked />
+            <span>显示桌宠</span>
+          </label>
+          <label for="desktop-mode">
+            <input id="desktop-mode" type="checkbox" />
+            <span>桌面模式</span>
+          </label>
+        </div>
+        <div class="desktop-only">
+          <div class="option-row">
+            <span>左右位置</span>
+            <span id="offset-x-value" class="scale-value">+0%</span>
+          </div>
+          <div class="scale-row">
+            <button id="offset-x-minus" class="scale-step" type="button" title="左移 1%">−</button>
+            <input
+              id="offset-x"
+              class="scale-slider"
+              type="range"
+              min="-50"
+              max="50"
+              step="1"
+              value="0"
+              aria-label="桌宠左右位置"
+            />
+            <button id="offset-x-plus" class="scale-step" type="button" title="右移 1%">+</button>
+          </div>
+          <div class="option-row">
+            <span>上下位置</span>
+            <span id="offset-y-value" class="scale-value">+0%</span>
+          </div>
+          <div class="scale-row">
+            <button id="offset-y-minus" class="scale-step" type="button" title="上移 1%">−</button>
+            <input
+              id="offset-y"
+              class="scale-slider"
+              type="range"
+              min="-50"
+              max="50"
+              step="1"
+              value="0"
+              aria-label="桌宠上下位置"
+            />
+            <button id="offset-y-plus" class="scale-step" type="button" title="下移 1%">+</button>
+          </div>
+        </div>
+        <div class="option-section-title">自动连播</div>
+        <label class="check-line">
+          <input id="autoplay-toggle" type="checkbox" />
+          <span>开启自动连播</span>
+        </label>
+        <div class="autoplay-row">
+          <span>固定间隔</span>
+          <input
+            id="autoplay-interval"
+            class="number-input"
+            type="number"
+            min="10"
+            max="99999"
+            step="1"
+            value="60"
+            aria-label="自动连播固定间隔秒数"
+          />
+          <span>秒</span>
+        </div>
+        <label class="check-line">
+          <input id="autoplay-random" type="checkbox" />
+          <span>随机间隔</span>
+        </label>
+        <div id="autoplay-random-row" class="autoplay-row hidden">
+          <span>最短</span>
+          <input
+            id="autoplay-min"
+            class="number-input"
+            type="number"
+            min="10"
+            max="99999"
+            step="1"
+            value="30"
+            aria-label="自动连播最短间隔秒数"
+          />
+          <span>秒</span>
+          <span>最长</span>
+          <input
+            id="autoplay-max"
+            class="number-input"
+            type="number"
+            min="10"
+            max="99999"
+            step="1"
+            value="120"
+            aria-label="自动连播最长间隔秒数"
+          />
+          <span>秒</span>
+        </div>
+
+        <div class="option-section-title">性能</div>
+        <div id="performance-modes" class="perf-modes" role="radiogroup" aria-label="性能模式">
+          <button type="button" class="perf-option" data-mode="eco">省电</button>
+          <button type="button" class="perf-option" data-mode="balanced">平衡</button>
+          <button type="button" class="perf-option" data-mode="smooth">流畅</button>
+        </div>
+        <p id="performance-hint" class="perf-hint">省电：待机 15 FPS，动作最高 60 FPS</p>
+
+        <div class="option-section-title">启动</div>
+        <label class="check-line">
+          <input id="auto-launch" type="checkbox" />
+          <span>开机自启动</span>
+        </label>
+
+        <div class="option-section-title">模型</div>
+        <div
+          id="model-select"
+          class="model-select"
+          tabindex="0"
+          role="combobox"
+          aria-label="切换桌宠模型"
+          aria-expanded="false"
+        >
+          <span id="model-select-label" class="model-select-label">加载中…</span>
+          <span class="model-select-arrow">▾</span>
+        </div>
+        <div id="model-menu" class="model-menu hidden" role="listbox">
+          <div id="model-menu-list" class="model-menu-list"></div>
+          <div class="model-menu-footer">
+            <span id="model-menu-pending" class="model-menu-pending">未选择模型</span>
+            <div class="model-menu-actions">
+              <button id="model-manage-btn" type="button">管理</button>
+              <button id="model-use-btn" class="primary" type="button">使用所选模型</button>
+            </div>
+          </div>
+        </div>
+        <div class="rename-row">
+          <input
+            id="model-name-input"
+            class="number-input rename-input"
+            type="text"
+            maxlength="40"
+            spellcheck="false"
+            placeholder="模型名称"
+            aria-label="模型名称"
+          />
+          <button id="model-rename-btn" type="button">重命名</button>
+        </div>
+        <div class="btn-row compact-row">
+          <button id="options-open-models" type="button">模型文件夹</button>
+        </div>
+        <div class="btn-row compact-row">
+          <button id="options-reset" type="button">恢复默认</button>
+          <button id="options-refresh" type="button">刷新</button>
+        </div>
+        <p class="panel-desc options-desc">
+          左键随机动作，播放完自动回到待机。桌面模式锁定屏幕居中偏下，鼠标穿透，位于应用窗口之后。
+        </p>
+        </div>
+      </section>
+    </div>
+    <div id="model-context-menu" class="model-context-menu hidden">
+      <button id="model-delete-action" type="button">删除</button>
+    </div>
+    <div id="model-manager" class="manager-backdrop hidden">
+      <section class="manager-card" role="dialog" aria-modal="true" aria-label="模型管理">
+        <header class="manager-head">
+          <div>
+            <p class="manager-title">模型管理</p>
+            <p class="manager-subtitle">勾选模型后批量导出或删除</p>
+          </div>
+          <button id="manager-close" class="icon-btn" type="button" title="关闭">×</button>
+        </header>
+        <label class="manager-select-all">
+          <input id="manager-select-all" type="checkbox" />
+          <span>全选</span>
+        </label>
+        <div id="manager-list" class="manager-list"></div>
+        <p id="manager-status" class="manager-status"></p>
+        <div class="manager-actions">
+          <button id="manager-export" type="button">批量导出</button>
+          <button id="manager-delete" class="danger" type="button">批量删除</button>
+          <button id="manager-cancel" type="button">取消</button>
+        </div>
+      </section>
+    </div>
+    <div id="confirm-dialog" class="confirm-backdrop hidden">
+      <div class="confirm-card" role="dialog" aria-modal="true">
+        <p class="confirm-title">是否删除？删除后不可恢复</p>
+        <p id="confirm-detail" class="confirm-detail"></p>
+        <div class="confirm-actions">
+          <button id="confirm-cancel" type="button">取消</button>
+          <button id="confirm-delete" class="danger" type="button">删除</button>
+        </div>
+      </div>
+    </div>
+    <div id="theme-dialog" class="theme-backdrop hidden">
+      <section class="theme-card" role="dialog" aria-modal="true" aria-label="更改主题">
+        <header class="theme-head">
+          <div>
+            <p class="theme-title">更改主题</p>
+            <p class="theme-subtitle">调整 Casepet 的背景与互动颜色</p>
+          </div>
+          <button id="theme-close" class="icon-btn" type="button" title="关闭">×</button>
+        </header>
+        <div class="theme-row">
+          <span>背景颜色</span>
+          <input id="theme-background" type="color" value="#121418" />
+        </div>
+        <div class="theme-row">
+          <span>互动颜色</span>
+          <input id="theme-accent" type="color" value="#c56032" />
+        </div>
+        <div class="theme-row">
+          <span>背景透明度</span>
+          <span id="theme-opacity-value" class="theme-value">90%</span>
+        </div>
+        <input
+          id="theme-opacity"
+          class="theme-range"
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value="90"
+          aria-label="背景透明度"
+        />
+        <div class="theme-section-title">系统壁纸</div>
+        <div id="theme-wallpapers" class="theme-wallpapers"></div>
+        <button id="theme-wallpaper-more" class="theme-more-btn" type="button">
+          更多背景…（在浏览器中打开）
+        </button>
+        <p id="theme-wallpaper-status" class="theme-wallpaper-status"></p>
+        <p class="theme-hint">其他按钮统一使用炭灰 #4A4741。</p>
+        <div class="theme-actions">
+          <button id="theme-reset" type="button">重置</button>
+          <button id="theme-done" class="primary" type="button">完成</button>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

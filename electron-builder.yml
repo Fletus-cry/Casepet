@@ -1,0 +1,45 @@
+appId: com.uttu.desktoppet
+productName: Casepet
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - node_modules/koffi/**
+  - node_modules/@koromix/**
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/wallpapers
+    to: wallpapers
+  - from: resources/default-models
+    to: default-models
+# 关闭 asar，避免目标机器上 asar 完整性校验/文件映射异常导致主进程启动即退出
+asar: false
+npmRebuild: false
+electronDist: node_modules/electron/dist
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  # 只保留中文和英文运行时，去掉其余 50 多个 locale
+  electronLanguages:
+    - zh-CN
+    - en-US
+  icon: build/icon.png
+  artifactName: Casepet-v2.0-setup.${ext}
+  # 公开仓库不写入个人证书指纹，默认不打签名。
+  # 本地发布时如需沿用开发证书，可在 electron-builder 命令后追加：
+  #   -c.win.signtoolOptions.certificateSha1=<证书指纹>
+  #   -c.win.signtoolOptions.publisherName=UTTU Desktop Pet Dev
+  # 或使用 CSC_LINK / CSC_KEY_PASSWORD 环境变量指向自己的 .pfx。
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  include: build/installer.nsh
+  shortcutName: Casepet
