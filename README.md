@@ -6,6 +6,24 @@
 > 项目内置的模型与壁纸来自《重返未来：1999》，版权归原权利方所有，仅供学习交流，
 > 详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
+## 截图
+
+**十四行诗 · Live2D**
+
+<img src="docs/screenshots/sonetto-live2d.png" width="720" alt="十四行诗 Live2D 桌面立绘">
+
+**斯奈德 · Spine**
+
+<img src="docs/screenshots/schneider-spine.png" width="720" alt="斯奈德 Spine 桌面模型">
+
+**选项面板 · Q版桌宠**
+
+<img src="docs/screenshots/sonetto-chibi-options.png" width="720" alt="选项面板与十四行诗 Q 版桌宠">
+
+**桌面模式 · 缩放 345%**
+
+<img src="docs/screenshots/sonetto-desktop-345.png" width="720" alt="桌面模式下 345% 缩放的十四行诗 Live2D">
+
 ## 功能特性
 
 - **双模型格式**：Live2D（`.model3.json`）与 Spine（`.skel` + `.atlas`）
