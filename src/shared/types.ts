@@ -1,3 +1,9 @@
+import type {
+  DynamicWallpaperConfig,
+  LivelyActionResult,
+  LivelyState
+} from './wallpapers'
+
 export type ModelKind = 'live2d' | 'spine'
 
 export interface ModelMeta {
@@ -157,6 +163,8 @@ export interface BatchExportResult {
 export interface WallpaperInfo {
   id: string
   name: string
+  // 渲染进程缩略图地址（wallpaper://local/<id>）
+  previewUrl: string
 }
 
 export interface WallpaperApplyResult {
@@ -223,6 +231,14 @@ export interface PetAPI {
   listWallpapers(): Promise<WallpaperInfo[]>
   applyWallpaper(id: string): Promise<WallpaperApplyResult>
   openWallpaperGallery(): Promise<void>
+  getLivelyState(): Promise<LivelyState>
+  saveLivelyConfig(config: DynamicWallpaperConfig): Promise<LivelyState>
+  generateLivelyWallpaper(): Promise<LivelyActionResult>
+  installLivelyWallpaper(): Promise<LivelyActionResult>
+  applyLivelyWallpaper(): Promise<LivelyActionResult>
+  restoreStaticWallpaper(): Promise<LivelyActionResult>
+  openLivelyPreview(): Promise<LivelyActionResult>
+  openLivelyPackageFolder(): Promise<LivelyActionResult>
   setPerformanceMode(mode: PerformanceMode): Promise<PerformanceMode>
   getAutoLaunch(): Promise<boolean>
   setAutoLaunch(enabled: boolean): Promise<boolean>
