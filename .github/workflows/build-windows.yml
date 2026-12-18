@@ -2,6 +2,9 @@ name: Build Windows
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 jobs:
   build:
@@ -31,15 +34,17 @@ jobs:
         run: npm run build
 
       - name: Package Windows artifacts
-        run: npx electron-builder --win nsis portable zip --x64 --publish never
+        run: npx electron-builder --win nsis portable --x64 --publish never
 
-      - name: Normalize portable zip name
+      - name: Create portable zip
         shell: pwsh
         run: |
-          $zip = 'dist/Casepet-v2.0-setup.zip'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $zip = "dist/Casepet-$version-win-x64.zip"
           if (Test-Path $zip) {
-            Rename-Item $zip 'Casepet-v2.0-portable.zip'
+            Remove-Item $zip
           }
+          Compress-Archive -Path 'dist/win-unpacked/*' -DestinationPath $zip -CompressionLevel Optimal
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
