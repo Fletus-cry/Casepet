@@ -41,6 +41,27 @@
           <button id="close-options" class="icon-btn" type="button" title="关闭">×</button>
         </header>
         <div class="panel-scroll">
+        <div class="option-section-title first">壁纸</div>
+        <button
+          id="dynamic-wallpaper-entry"
+          class="dynamic-entry"
+          type="button"
+          aria-label="打开时间动态壁纸配置与预览"
+        >
+          <span class="dynamic-entry-visual">
+            <img id="dynamic-entry-thumb" alt="时间动态壁纸当前时段预览" />
+            <span id="dynamic-entry-state" class="dynamic-entry-state">未启用</span>
+          </span>
+          <span class="dynamic-entry-body">
+            <span class="dynamic-entry-kicker">BETA · LIVELY</span>
+            <span class="dynamic-entry-title">时间动态壁纸</span>
+            <span id="dynamic-entry-desc" class="dynamic-entry-desc">
+              按本地时间在四个节点交叉淡入淡出
+            </span>
+            <span id="dynamic-entry-axis" class="dynamic-entry-axis"></span>
+          </span>
+          <span class="dynamic-entry-arrow" aria-hidden="true">›</span>
+        </button>
         <div class="option-row">
           <span>缩放</span>
           <span id="scale-value" class="scale-value">100%</span>
@@ -314,7 +335,7 @@
         </button>
 
         <div class="theme-section-title">动态时间壁纸</div>
-        <div class="dynamic-card">
+        <div id="dynamic-card" class="dynamic-card">
           <div class="dynamic-thumb">
             <img id="dynamic-preview-img" alt="动态壁纸当前时段预览" />
             <span id="dynamic-preview-tag" class="dynamic-thumb-tag">清晨</span>

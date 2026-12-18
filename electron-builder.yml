@@ -45,3 +45,5 @@ nsis:
   createStartMenuShortcut: true
   include: build/installer.nsh
   shortcutName: Casepet
+portable:
+  artifactName: Casepet-v2.0-portable.${ext}
