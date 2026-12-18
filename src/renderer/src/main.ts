@@ -1,4 +1,4 @@
-import { Application, Ticker } from 'pixi.js'
+import { Application, Sprite, Texture, Ticker } from 'pixi.js'
 import { Live2DModel, MotionPriority } from 'pixi-live2d-display/cubism4'
 import type {
   AutoPlayState,
@@ -278,6 +278,11 @@ function syncTickerRate(): void {
     spine?.setRunning(false)
     return
   }
+  if (activeKind === 'image') {
+    app.ticker.stop()
+    spine?.setRunning(false)
+    return
+  }
   if (activeKind === 'spine') {
     app.ticker.stop()
     if (spine) {
@@ -355,6 +360,7 @@ app.ticker.maxFPS = idleFpsLimit
 let model: Live2DModel | null = null
 let activeKind: ModelKind = 'live2d'
 let spine: SpineRenderer | null = null
+let imageSprite: Sprite | null = null
 let lastDrawableDump: DrawableRow[] | null = null
 let motionGroups: Record<string, unknown[]> = {}
 let idleGroup: string | null = null
@@ -660,7 +666,14 @@ function activeCanvas(): HTMLCanvasElement {
   return activeKind === 'spine' ? spineCanvas : canvas
 }
 
+function modelKindTag(info: ModelInfo): string {
+  if (info.kind === 'spine') return 'SPINE'
+  if (info.kind === 'image') return 'IMAGE'
+  return 'LIVE2D'
+}
+
 function modelLabel(info: ModelInfo): string {
+  if (info.kind === 'image') return info.name
   return info.kind === 'spine' ? `${info.name} · Spine` : info.name
 }
 
@@ -722,17 +735,35 @@ function renderModelMenu(): void {
     empty.textContent = '暂无模型，请先导入'
     modelMenuListEl.appendChild(empty)
   } else {
+    let lastPack = ''
     for (const info of availableModels) {
+      if (info.packId && info.packId !== lastPack) {
+        lastPack = info.packId
+        const group = document.createElement('div')
+        group.className = 'model-menu-group'
+        group.textContent = `${info.packName ?? info.packId} · 角色包`
+        modelMenuListEl.appendChild(group)
+      } else if (!info.packId) {
+        lastPack = ''
+      }
       const item = document.createElement('button')
       item.type = 'button'
       item.className = 'model-menu-item'
       item.dataset.modelId = info.id
+      if (info.thumbnailUrl) {
+        const thumb = document.createElement('img')
+        thumb.className = 'model-menu-thumb'
+        thumb.src = info.thumbnailUrl
+        thumb.alt = ''
+        thumb.loading = 'lazy'
+        item.appendChild(thumb)
+      }
       const label = document.createElement('span')
       label.textContent = info.name
       label.className = 'model-menu-name'
       const tag = document.createElement('span')
       tag.className = 'model-tag'
-      const kind = info.kind === 'spine' ? 'SPINE' : 'LIVE2D'
+      const kind = modelKindTag(info)
       tag.textContent = info.id === activeModelId ? `${kind} · 使用中` : kind
       item.append(label, tag)
       item.addEventListener('click', () => {
@@ -900,12 +931,20 @@ function renderModelManager(): void {
       else managerSelected.delete(info.id)
       syncManagerActions()
     })
+    if (info.thumbnailUrl) {
+      const thumb = document.createElement('img')
+      thumb.className = 'manager-thumb'
+      thumb.src = info.thumbnailUrl
+      thumb.alt = ''
+      thumb.loading = 'lazy'
+      row.appendChild(thumb)
+    }
     const name = document.createElement('span')
     name.className = 'manager-name'
     name.textContent = info.name
     const meta = document.createElement('span')
     meta.className = 'manager-meta'
-    const kind = info.kind === 'spine' ? 'SPINE' : 'LIVE2D'
+    const kind = modelKindTag(info)
     meta.textContent = info.id === activeModelId ? `${kind} · 使用中` : kind
     row.append(checkbox, name, meta)
     managerListEl.appendChild(row)
@@ -1704,6 +1743,11 @@ function visibleLocalBounds(): LocalBounds | null {
 
 function visibleScreenRect(): Rect | null {
   if (activeKind === 'spine') return spine?.getVisibleScreenRect() ?? null
+  if (activeKind === 'image') {
+    if (!imageSprite) return null
+    const bounds = imageSprite.getBounds()
+    return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+  }
   if (!model) return null
   const local = visibleLocalBounds()
   if (!local) return null
@@ -1765,6 +1809,38 @@ function reportDesktopRegion(): void {
 }
 
 function fitModel(): void {
+  if (activeKind === 'image') {
+    if (!imageSprite) return
+    if (!isDesktopMode && dragging) return
+    const fitWidth = isDesktopMode ? 0.98 : 0.88
+    const fitHeight = isDesktopMode ? 0.99 : 0.88
+    const fit = isDesktopMode
+      ? Math.min(
+          (BASE_WINDOW_WIDTH * fitWidth) / baseModelWidth,
+          (BASE_WINDOW_HEIGHT * fitHeight) / baseModelHeight
+        )
+      : Math.min(
+          (app.screen.width * fitWidth) / baseModelWidth,
+          (app.screen.height * fitHeight) / baseModelHeight
+        )
+    imageSprite.scale.set(fit * scaleMultiplier)
+    const scale = imageSprite.scale.x
+    if (isDesktopMode) {
+      const targetX = app.screen.width * (0.5 + desktopOffsetX / 100)
+      const targetY = app.screen.height * (0.7 + desktopOffsetY / 100)
+      imageSprite.position.set(
+        targetX - (baseModelWidth / 2) * scale,
+        targetY - (baseModelHeight / 2) * scale
+      )
+    } else {
+      imageSprite.position.set(
+        app.screen.width / 2 - (baseModelWidth / 2) * scale,
+        app.screen.height - 2 - baseModelHeight * scale
+      )
+    }
+    scheduleDesktopRegion()
+    return
+  }
   if (activeKind === 'spine') {
     if (!isDesktopMode && dragging) return
     spine?.fit({
@@ -1889,6 +1965,7 @@ function startIdleMotion(): void {
     spine?.playIdle()
     return
   }
+  if (activeKind === 'image') return
   if (!model || !idleGroup || state !== 'idle') return
   const motions = motionGroups[idleGroup]
   if (!motions?.length) return
@@ -2029,6 +2106,7 @@ async function triggerRandomMotion(): Promise<void> {
 }
 
 async function triggerRandomAction(): Promise<void> {
+  if (activeKind === 'image') return
   if (activeKind === 'spine') {
     if (!spine?.hasSkeleton || state !== 'idle' || busy) return
     const action = spine.playRandomAction()
@@ -2055,6 +2133,10 @@ async function triggerRandomAction(): Promise<void> {
 }
 
 function handleClick(): void {
+  if (activeKind === 'image') {
+    if (!imageSprite) openImporter()
+    return
+  }
   if (activeKind === 'spine' ? !spine?.hasSkeleton : !model) {
     openImporter()
     return
@@ -2073,14 +2155,98 @@ function ensureSpineRenderer(): SpineRenderer {
   return spine
 }
 
+function disposeImageSprite(): void {
+  if (!imageSprite) return
+  app.stage.removeChild(imageSprite)
+  // 纹理可能仍被 PIXI 的 TextureCache 复用，不在这里销毁
+  imageSprite.destroy({ texture: false, baseTexture: false })
+  imageSprite = null
+}
+
+function loadTexture(url: string): Promise<Texture> {
+  return new Promise((resolve, reject) => {
+    const texture = Texture.from(url)
+    const base = texture.baseTexture
+    if (base.valid) {
+      resolve(texture)
+      return
+    }
+    const cleanup = (): void => {
+      base.off('loaded', onLoaded)
+      base.off('error', onError)
+    }
+    const onLoaded = (): void => {
+      cleanup()
+      resolve(texture)
+    }
+    const onError = (): void => {
+      cleanup()
+      texture.destroy(true)
+      reject(new Error(`图片加载失败：${url}`))
+    }
+    base.once('loaded', onLoaded)
+    base.once('error', onError)
+  })
+}
+
+async function loadImageModel(info: ModelInfo, token: number): Promise<void> {
+  const texture = await loadTexture(info.url)
+  if (token !== modelLoadToken) return
+
+  if (model) {
+    app.stage.removeChild(model)
+    model.destroy()
+    model = null
+  }
+  spine?.unload()
+  disposeImageSprite()
+
+  const sprite = new Sprite(texture)
+  sprite.anchor.set(0, 0)
+  app.stage.addChild(sprite)
+  imageSprite = sprite
+  activeKind = 'image'
+  canvas.style.display = 'block'
+  spineCanvas.style.display = 'none'
+  motionGroups = {}
+  idleGroup = null
+  lastDrawableDump = null
+  baseModelWidth = texture.width || 1000
+  baseModelHeight = texture.height || 1000
+
+  state = 'idle'
+  fitModel()
+  syncTickerRate()
+  closeImporter()
+  hideStatus()
+  showStatus(isDesktopMode ? '左键互动 · 右键选项' : '拖动移动 · 点击互动', false, 2600)
+  console.log(`[pet] image model ready: ${info.name}; ${baseModelWidth}x${baseModelHeight}`)
+  window.setTimeout(() => {
+    fitModel()
+    scheduleDesktopRegion()
+  }, 260)
+}
+
 async function loadModel(info: ModelInfo): Promise<void> {
   const token = ++modelLoadToken
   const previousKind = activeKind
-  const hadModel = Boolean(model) || Boolean(spine?.hasSkeleton)
+  const hadModel = Boolean(model) || Boolean(spine?.hasSkeleton) || Boolean(imageSprite)
   clearTimers()
   actionToken += 1
   state = 'loading'
   showStatus(`正在加载 ${info.name}…`, true)
+
+  if (info.kind === 'image') {
+    try {
+      await loadImageModel(info, token)
+    } catch (error) {
+      console.error('[pet] load image model failed', error)
+      state = hadModel ? 'idle' : 'empty'
+      syncTickerRate()
+      if (!hadModel) openImporter({ error: `图片加载失败：${errorText(error)}` })
+    }
+    return
+  }
 
   if (info.kind === 'spine') {
     try {
@@ -2093,6 +2259,7 @@ async function loadModel(info: ModelInfo): Promise<void> {
       activeKind = 'spine'
       applyPlaybackSpeed()
       app.ticker.stop()
+      disposeImageSprite()
       if (model) {
         app.stage.removeChild(model)
         model.destroy()
@@ -2134,6 +2301,12 @@ async function loadModel(info: ModelInfo): Promise<void> {
         activeKind = 'spine'
         state = 'idle'
         syncTickerRate()
+      } else if (previousKind === 'image' && imageSprite) {
+        activeKind = 'image'
+        canvas.style.display = 'block'
+        spineCanvas.style.display = 'none'
+        state = 'idle'
+        syncTickerRate()
       } else if (model) {
         activeKind = 'live2d'
         canvas.style.display = 'block'
@@ -2164,6 +2337,7 @@ async function loadModel(info: ModelInfo): Promise<void> {
     app.stage.addChild(model)
     activeKind = 'live2d'
     applyPlaybackSpeed()
+    disposeImageSprite()
     spine?.unload()
     canvas.style.display = 'block'
     spineCanvas.style.display = 'none'
@@ -2240,11 +2414,27 @@ async function importRemote(): Promise<void> {
 }
 
 function handleImportResult(result: ImportResult): void {
-  if (result.ok && result.meta) {
-    setImporterMessage('')
+  const imported = result.imported?.length
+    ? result.imported
+    : result.meta
+      ? [result.meta]
+      : []
+  if (result.ok && imported.length) {
+    const meta = result.meta ?? imported[0]
+    if (imported.length > 1) {
+      const summary = `已导入 ${imported.length} 个模型 / 资源`
+      setImporterMessage(summary)
+      showStatus(summary, false, 2600)
+      void window.petAPI.listModels().then((list) => {
+        availableModels = list
+        updateModelSelect()
+      })
+    } else {
+      setImporterMessage('')
+    }
     // 桌面模式由主进程通知桌面窗口加载，隐藏的主窗口不再保留第二份模型
     if (!isDesktopMode && desktopModeEnabled) return
-    void loadModel(result.meta)
+    void loadModel(meta)
     return
   }
   if (result.canceled) return
@@ -2497,6 +2687,7 @@ window.petAPI.onUnload(() => {
     model.destroy()
     model = null
   }
+  disposeImageSprite()
   spine?.dispose()
   spine = null
   activeKind = 'live2d'
@@ -2924,6 +3115,15 @@ if (smokeMode) {
     modelScale: model ? model.scale.x : null,
     spine: spine ? { idle: spine.idle, actions: spine.actionCount } : null,
     spineDebug: spine?.getDebugInfo() ?? null,
+    image: imageSprite
+      ? {
+          width: imageSprite.texture.width,
+          height: imageSprite.texture.height,
+          scale: imageSprite.scale.x,
+          x: imageSprite.x,
+          y: imageSprite.y
+        }
+      : null,
     windowWidth: window.innerWidth,
     windowHeight: window.innerHeight,
     appWidth: app.screen.width,

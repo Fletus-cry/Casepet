@@ -5,6 +5,7 @@ import type {
   AppConfig,
   AutoPlayState,
   ModelInfo,
+  ModelKind,
   ModelMeta,
   PerformanceMode,
   PetConfig,
@@ -254,8 +255,9 @@ function encodeRel(rel: string): string {
     .join('/')
 }
 
-function resolveKind(meta: ModelMeta): 'live2d' | 'spine' {
-  if (meta.kind === 'spine' || meta.kind === 'live2d') return meta.kind
+function resolveKind(meta: ModelMeta): ModelKind {
+  if (meta.kind === 'spine' || meta.kind === 'live2d' || meta.kind === 'image') return meta.kind
+  if (meta.kind === undefined && /\.(webp|png|jpe?g)$/i.test(meta.modelFile)) return 'image'
   return /\.skel$/i.test(meta.modelFile) ? 'spine' : 'live2d'
 }
 
@@ -268,6 +270,11 @@ export function toModelInfo(meta: ModelMeta): ModelInfo {
   }
   if (meta.atlasFile) {
     info.atlasUrl = `pet-model://local/${encodeURIComponent(meta.id)}/${encodeRel(meta.atlasFile)}`
+  }
+  if (meta.thumbnailFile) {
+    info.thumbnailUrl = `pet-model://local/${encodeURIComponent(meta.id)}/${encodeRel(
+      meta.thumbnailFile
+    )}`
   }
   return info
 }
