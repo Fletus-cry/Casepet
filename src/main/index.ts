@@ -57,7 +57,23 @@ import {
   petViewConfig,
   saveConfig
 } from './store'
-import { listWallpapers, setSystemWallpaper, WALLPAPER_GALLERY_URL } from './wallpaper'
+import {
+  applyLivelyWallpaper,
+  generateLivelyWallpaper,
+  getLivelyState,
+  installLivelyWallpaper,
+  openLivelyPackageFolder,
+  openLivelyPreview,
+  rememberStaticWallpaper,
+  restoreStaticWallpaper,
+  saveLivelyConfig
+} from './lively'
+import {
+  listWallpapers,
+  setSystemWallpaper,
+  wallpaperPath,
+  WALLPAPER_GALLERY_URL
+} from './wallpaper'
 import {
   importLocalBatchFiles,
   importLocalBatchFolder,
@@ -116,6 +132,14 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true
+    }
+  },
+  {
+    scheme: 'wallpaper',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true
     }
   }
 ])
@@ -217,6 +241,28 @@ function registerModelProtocol(): void {
           'Content-Type': mimeFor(file),
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-cache'
+        }
+      })
+    } catch {
+      return new Response('Not found', { status: 404 })
+    }
+  })
+}
+
+function registerWallpaperProtocol(): void {
+  protocol.handle('wallpaper', async (request) => {
+    try {
+      const url = new URL(request.url)
+      if (url.host !== 'local') return new Response('Not found', { status: 404 })
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const file = wallpaperPath(id)
+      if (!file) return new Response('Not found', { status: 404 })
+      const data = await fs.readFile(file)
+      return new Response(data as unknown as BodyInit, {
+        headers: {
+          'Content-Type': mimeFor(file),
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=86400'
         }
       })
     } catch {
@@ -698,10 +744,12 @@ function setAutoLaunch(enabled: boolean): boolean {
   return autoLaunchEnabled()
 }
 
-async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {  const wallpaper = listWallpapers().find((item) => item.id === id)
+async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {
+  const wallpaper = listWallpapers().find((item) => item.id === id)
   if (!wallpaper) return { ok: false, error: '壁纸不存在' }
   try {
     await setSystemWallpaper(wallpaper.path)
+    await rememberStaticWallpaper(id)
     return { ok: true }
   } catch (error) {
     console.error('[wallpaper] 设置失败', error)
@@ -710,7 +758,11 @@ async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {  
 }
 
 function wallpaperList(): WallpaperInfo[] {
-  return listWallpapers().map(({ id, name }) => ({ id, name }))
+  return listWallpapers().map(({ id, name }) => ({
+    id,
+    name,
+    previewUrl: `wallpaper://local/${encodeURIComponent(id)}`
+  }))
 }
 
 function openImporter(
@@ -2063,6 +2115,17 @@ function registerIpc(): void {
     await shell.openExternal(WALLPAPER_GALLERY_URL)
   })
 
+  ipcMain.handle('lively:get-state', async () => getLivelyState())
+  ipcMain.handle('lively:save-config', async (_event, value: unknown) => {
+    return saveLivelyConfig(value)
+  })
+  ipcMain.handle('lively:generate', async () => generateLivelyWallpaper())
+  ipcMain.handle('lively:install', async () => installLivelyWallpaper())
+  ipcMain.handle('lively:apply', async () => applyLivelyWallpaper())
+  ipcMain.handle('lively:restore-static', async () => restoreStaticWallpaper())
+  ipcMain.handle('lively:preview', async () => openLivelyPreview())
+  ipcMain.handle('lively:open-folder', async () => openLivelyPackageFolder())
+
   ipcMain.handle(
     'settings:set-performance-mode',
     async (_event, mode: unknown): Promise<PerformanceMode> => applyPerformanceMode(mode)
@@ -2398,6 +2461,7 @@ async function bootstrap(): Promise<void> {
   models = await listModels()
 
   registerModelProtocol()
+  registerWallpaperProtocol()
   registerIpc()
 
   for (const petConfig of config.pets) {

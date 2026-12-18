@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
+  DynamicWallpaperConfig,
+  LivelyActionResult,
+  LivelyState
+} from '../shared/wallpapers'
+import type {
   AutoPlayState,
   BatchDeleteResult,
   BatchExportResult,
@@ -91,6 +96,22 @@ const api = {
     ipcRenderer.invoke('wallpaper:apply', id) as Promise<WallpaperApplyResult>,
   openWallpaperGallery: (): Promise<void> =>
     ipcRenderer.invoke('wallpaper:open-gallery') as Promise<void>,
+  getLivelyState: (): Promise<LivelyState> =>
+    ipcRenderer.invoke('lively:get-state') as Promise<LivelyState>,
+  saveLivelyConfig: (config: DynamicWallpaperConfig): Promise<LivelyState> =>
+    ipcRenderer.invoke('lively:save-config', config) as Promise<LivelyState>,
+  generateLivelyWallpaper: (): Promise<LivelyActionResult> =>
+    ipcRenderer.invoke('lively:generate') as Promise<LivelyActionResult>,
+  installLivelyWallpaper: (): Promise<LivelyActionResult> =>
+    ipcRenderer.invoke('lively:install') as Promise<LivelyActionResult>,
+  applyLivelyWallpaper: (): Promise<LivelyActionResult> =>
+    ipcRenderer.invoke('lively:apply') as Promise<LivelyActionResult>,
+  restoreStaticWallpaper: (): Promise<LivelyActionResult> =>
+    ipcRenderer.invoke('lively:restore-static') as Promise<LivelyActionResult>,
+  openLivelyPreview: (): Promise<LivelyActionResult> =>
+    ipcRenderer.invoke('lively:preview') as Promise<LivelyActionResult>,
+  openLivelyPackageFolder: (): Promise<LivelyActionResult> =>
+    ipcRenderer.invoke('lively:open-folder') as Promise<LivelyActionResult>,
   setPerformanceMode: (mode: PerformanceMode): Promise<PerformanceMode> =>
     ipcRenderer.invoke('settings:set-performance-mode', mode) as Promise<PerformanceMode>,
   getAutoLaunch: (): Promise<boolean> =>
