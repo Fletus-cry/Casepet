@@ -11,6 +11,22 @@ import type {
   WallpaperInfo
 } from '../../shared/types'
 import {
+  STANDALONE_WALLPAPER_IDS,
+  TIMEZONE_OPTIONS,
+  WALLPAPER_CATALOG,
+  WALLPAPER_SCENE_LABELS,
+  findWallpaper,
+  formatClockTime,
+  minutesInTimezone,
+  resolveSlot,
+  resolveSlotIndex,
+  type DynamicWallpaperConfig,
+  type LivelyActionResult,
+  type LivelyState,
+  type StandaloneWallpaperMode,
+  type WallpaperScene
+} from '../../shared/wallpapers'
+import {
   AUTOPLAY_MAX_SECONDS,
   AUTOPLAY_MIN_SECONDS,
   DEFAULT_SPEED,
@@ -106,6 +122,52 @@ const themeWallpaperMoreBtn =
   document.querySelector<HTMLButtonElement>('#theme-wallpaper-more')!
 const themeWallpaperStatusEl =
   document.querySelector<HTMLParagraphElement>('#theme-wallpaper-status')!
+const optionsOpenThemeBtn =
+  document.querySelector<HTMLButtonElement>('#options-open-theme')!
+const dynamicEnabledEl = document.querySelector<HTMLInputElement>('#dynamic-enabled')!
+const dynamicPreviewImgEl =
+  document.querySelector<HTMLImageElement>('#dynamic-preview-img')!
+const dynamicPreviewTagEl =
+  document.querySelector<HTMLSpanElement>('#dynamic-preview-tag')!
+const dynamicSubtitleEl =
+  document.querySelector<HTMLParagraphElement>('#dynamic-subtitle')!
+const dynamicAxisEl = document.querySelector<HTMLDivElement>('#dynamic-axis')!
+const dynamicPreviewBtn =
+  document.querySelector<HTMLButtonElement>('#dynamic-preview-btn')!
+const dynamicApplyBtn = document.querySelector<HTMLButtonElement>('#dynamic-apply-btn')!
+const dynamicRestoreBtn =
+  document.querySelector<HTMLButtonElement>('#dynamic-restore-btn')!
+const dynamicFolderBtn =
+  document.querySelector<HTMLButtonElement>('#dynamic-folder-btn')!
+const dynamicSettingsToggle =
+  document.querySelector<HTMLButtonElement>('#dynamic-settings-toggle')!
+const dynamicSettingsBody =
+  document.querySelector<HTMLDivElement>('#dynamic-settings-body')!
+const dynamicSlotsEl = document.querySelector<HTMLDivElement>('#dynamic-slots')!
+const dynamicTransitionEl =
+  document.querySelector<HTMLInputElement>('#dynamic-transition')!
+const dynamicTransitionValueEl =
+  document.querySelector<HTMLSpanElement>('#dynamic-transition-value')!
+const dynamicTimezoneEl =
+  document.querySelector<HTMLSelectElement>('#dynamic-timezone')!
+const dynamicStandaloneEl =
+  document.querySelector<HTMLSelectElement>('#dynamic-standalone')!
+const livelyStatusEl = document.querySelector<HTMLParagraphElement>('#lively-status')!
+const previewDialogEl = document.querySelector<HTMLDivElement>('#wallpaper-preview')!
+const previewCaptionEl =
+  document.querySelector<HTMLParagraphElement>('#preview-caption')!
+const previewLayers = Array.from(
+  document.querySelectorAll<HTMLDivElement>('.preview-layer')
+)
+const previewImgA = document.querySelector<HTMLImageElement>('#preview-img-a')!
+const previewImgB = document.querySelector<HTMLImageElement>('#preview-img-b')!
+const previewTimeEl = document.querySelector<HTMLInputElement>('#preview-time')!
+const previewClockEl = document.querySelector<HTMLSpanElement>('#preview-clock')!
+const previewSlotEl = document.querySelector<HTMLSpanElement>('#preview-slot')!
+const previewNowBtn = document.querySelector<HTMLButtonElement>('#preview-now')!
+const previewOpenBtn = document.querySelector<HTMLButtonElement>('#preview-open')!
+const previewCloseBtn = document.querySelector<HTMLButtonElement>('#preview-close')!
+const previewDoneBtn = document.querySelector<HTMLButtonElement>('#preview-done')!
 const performanceModesEl = document.querySelector<HTMLDivElement>('#performance-modes')!
 const performanceHintEl = document.querySelector<HTMLParagraphElement>('#performance-hint')!
 const autoLaunchEl = document.querySelector<HTMLInputElement>('#auto-launch')!
@@ -1030,6 +1092,26 @@ function previewThemeFromControls(): void {
   }, 140)
 }
 
+const SCENE_ORDER: WallpaperScene[] = ['wave', 'garden', 'standalone']
+let wallpaperItems: WallpaperInfo[] = []
+let currentLivelyState: LivelyState | null = null
+let livelyBusy = false
+let dynamicSlotsSignature = ''
+let dynamicClockTimer: number | null = null
+let previewSlotId = ''
+let previewActiveLayer = 0
+
+function wallpaperPreviewUrl(id: string): string {
+  return (
+    wallpaperItems.find((item) => item.id === id)?.previewUrl ??
+    `wallpaper://local/${encodeURIComponent(id)}`
+  )
+}
+
+function wallpaperDisplayName(id: string): string {
+  return findWallpaper(id)?.name ?? id
+}
+
 function renderWallpapers(items: WallpaperInfo[]): void {
   themeWallpapersEl.innerHTML = ''
   if (!items.length) {
@@ -1037,19 +1119,45 @@ function renderWallpapers(items: WallpaperInfo[]): void {
     return
   }
   themeWallpaperStatusEl.textContent = ''
-  for (const item of items) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'theme-wallpaper-btn'
-    button.textContent = item.name
-    button.addEventListener('click', () => void applyWallpaperItem(item, button))
-    themeWallpapersEl.appendChild(button)
+  for (const scene of SCENE_ORDER) {
+    const sceneItems = items.filter(
+      (item) => findWallpaper(item.id)?.scene === scene
+    )
+    if (!sceneItems.length) continue
+    const group = document.createElement('div')
+    group.className = 'wallpaper-group'
+    const title = document.createElement('p')
+    title.className = 'wallpaper-group-title'
+    title.textContent = WALLPAPER_SCENE_LABELS[scene]
+    const grid = document.createElement('div')
+    grid.className = 'wallpaper-grid'
+    for (const item of sceneItems) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'wallpaper-card'
+      button.dataset.wallpaperId = item.id
+      button.title = `应用「${item.name}」`
+      const image = document.createElement('img')
+      image.src = item.previewUrl
+      image.alt = item.name
+      image.loading = 'lazy'
+      const label = document.createElement('span')
+      label.className = 'wallpaper-card-name'
+      label.textContent = item.name
+      button.append(image, label)
+      button.addEventListener('click', () => void applyWallpaperItem(item, button))
+      grid.appendChild(button)
+    }
+    group.append(title, grid)
+    themeWallpapersEl.appendChild(group)
   }
 }
 
 async function refreshWallpaperList(): Promise<void> {
   try {
-    renderWallpapers(await window.petAPI.listWallpapers())
+    wallpaperItems = await window.petAPI.listWallpapers()
+    renderWallpapers(wallpaperItems)
+    if (currentLivelyState) updateDynamicPreview(currentLivelyState.config)
   } catch (error) {
     themeWallpaperStatusEl.textContent = `壁纸列表读取失败：${errorText(error)}`
   }
@@ -1064,8 +1172,9 @@ async function applyWallpaperItem(
   try {
     const result = await window.petAPI.applyWallpaper(item.id)
     themeWallpaperStatusEl.textContent = result.ok
-      ? `已更换为「${item.name}」`
+      ? `已更换为「${item.name}」，动态壁纸已停用`
       : result.error ?? '更换壁纸失败'
+    if (result.ok) await refreshLivelyState()
   } catch (error) {
     themeWallpaperStatusEl.textContent = `更换壁纸失败：${errorText(error)}`
   } finally {
@@ -1073,15 +1182,302 @@ async function applyWallpaperItem(
   }
 }
 
+function setLivelyStatus(message: string, isError = false): void {
+  livelyStatusEl.textContent = message
+  livelyStatusEl.classList.toggle('error', isError)
+}
+
+function describeLivelyStatus(state: LivelyState): string {
+  const status = state.status
+  if (!status.supported) {
+    return '当前系统不支持 Lively 集成（仅 Windows）；仍可生成壁纸包并用浏览器预览。'
+  }
+  const parts = [
+    status.libraryDir ? '壁纸库：已找到' : '壁纸库：未找到',
+    status.executablePath ? 'Lively.exe：已找到' : 'Lively.exe：未找到',
+    status.installed ? '已复制到壁纸库' : '未复制到壁纸库'
+  ]
+  if (status.lastAppliedAt) {
+    parts.push(`上次应用：${new Date(status.lastAppliedAt).toLocaleString()}`)
+  }
+  return parts.join(' · ')
+}
+
+function renderTimezoneOptions(selected: string): void {
+  const values = TIMEZONE_OPTIONS.map((option) => option.value)
+  dynamicTimezoneEl.innerHTML = ''
+  for (const option of TIMEZONE_OPTIONS) {
+    const element = document.createElement('option')
+    element.value = option.value
+    element.textContent = option.label
+    dynamicTimezoneEl.appendChild(element)
+  }
+  if (!values.includes(selected)) {
+    const custom = document.createElement('option')
+    custom.value = selected
+    custom.textContent = `${selected}（自定义）`
+    dynamicTimezoneEl.appendChild(custom)
+  }
+  dynamicTimezoneEl.value = selected
+}
+
+function renderStandaloneOptions(selected: StandaloneWallpaperMode): void {
+  dynamicStandaloneEl.innerHTML = ''
+  const off = document.createElement('option')
+  off.value = 'off'
+  off.textContent = '关闭（每日轮换）'
+  dynamicStandaloneEl.appendChild(off)
+  for (const id of STANDALONE_WALLPAPER_IDS) {
+    const option = document.createElement('option')
+    option.value = id
+    option.textContent = `静态 · ${wallpaperDisplayName(id)}`
+    dynamicStandaloneEl.appendChild(option)
+  }
+  dynamicStandaloneEl.value = selected
+}
+
+function renderTimeAxis(config: DynamicWallpaperConfig): void {
+  const nowMinutes = minutesInTimezone(new Date(), config.timezone)
+  const activeIndex =
+    config.standaloneMode === 'off'
+      ? resolveSlotIndex(config.slots, nowMinutes)
+      : -1
+  dynamicAxisEl.innerHTML = ''
+  config.slots.forEach((slot, index) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = `time-node${index === activeIndex ? ' active' : ''}`
+    button.dataset.slotId = slot.id
+    button.title = `预览 ${slot.time} ${slot.label}`
+    const dot = document.createElement('span')
+    dot.className = 'time-node-dot'
+    const time = document.createElement('span')
+    time.className = 'time-node-time'
+    time.textContent = slot.time
+    const label = document.createElement('span')
+    label.className = 'time-node-label'
+    label.textContent = slot.label
+    button.append(dot, time, label)
+    const minutes = slot.time
+      .split(':')
+      .reduce((total, part) => total * 60 + Number(part), 0)
+    button.addEventListener('click', () =>
+      openWallpaperPreview(Number.isFinite(minutes) ? minutes : nowMinutes)
+    )
+    dynamicAxisEl.appendChild(button)
+  })
+}
+
+function renderDynamicSlots(config: DynamicWallpaperConfig): void {
+  const signature = config.slots
+    .map((slot) => `${slot.id}:${slot.time}:${slot.wallpaperId}`)
+    .join('|')
+  if (signature === dynamicSlotsSignature) return
+  dynamicSlotsSignature = signature
+  dynamicSlotsEl.innerHTML = ''
+  for (const slot of config.slots) {
+    const row = document.createElement('div')
+    row.className = 'dynamic-slot-row'
+    const name = document.createElement('span')
+    name.className = 'dynamic-slot-name'
+    name.textContent = slot.label
+    const time = document.createElement('input')
+    time.type = 'time'
+    time.className = 'theme-select dynamic-slot-time'
+    time.value = slot.time
+    time.dataset.slotId = slot.id
+    time.dataset.field = 'time'
+    time.setAttribute('aria-label', `${slot.label}时间`)
+    const image = document.createElement('select')
+    image.className = 'theme-select dynamic-slot-image'
+    image.dataset.slotId = slot.id
+    image.dataset.field = 'wallpaper'
+    image.setAttribute('aria-label', `${slot.label}壁纸`)
+    for (const item of WALLPAPER_CATALOG) {
+      if (!item.rotationEligible) continue
+      const option = document.createElement('option')
+      option.value = item.id
+      option.textContent = item.name
+      image.appendChild(option)
+    }
+    image.value = slot.wallpaperId
+    row.append(name, time, image)
+    dynamicSlotsEl.appendChild(row)
+  }
+}
+
+function updateDynamicPreview(config: DynamicWallpaperConfig): void {
+  if (config.standaloneMode !== 'off') {
+    dynamicPreviewImgEl.src = wallpaperPreviewUrl(config.standaloneMode)
+    dynamicPreviewTagEl.textContent = '独立图静态'
+    dynamicSubtitleEl.textContent = `${wallpaperDisplayName(config.standaloneMode)}；独立图不参与每日轮换`
+    return
+  }
+  const minutes = minutesInTimezone(new Date(), config.timezone)
+  const slot = resolveSlot(config.slots, minutes)
+  if (slot) {
+    dynamicPreviewImgEl.src = wallpaperPreviewUrl(slot.wallpaperId)
+    dynamicPreviewTagEl.textContent = `${slot.label} · ${slot.time}`
+  }
+  dynamicSubtitleEl.textContent = config.slots
+    .map((item) => `${item.time} ${item.label}`)
+    .join(' · ')
+}
+
+function applyLivelyState(state: LivelyState): void {
+  currentLivelyState = state
+  const config = state.config
+  dynamicEnabledEl.checked = config.enabled
+  dynamicTransitionEl.value = String(config.transitionMs / 1000)
+  dynamicTransitionValueEl.textContent = `${(config.transitionMs / 1000).toFixed(1)} 秒`
+  renderTimezoneOptions(config.timezone)
+  renderStandaloneOptions(config.standaloneMode)
+  renderDynamicSlots(config)
+  updateDynamicPreview(config)
+  renderTimeAxis(config)
+  setLivelyStatus(describeLivelyStatus(state), !state.status.supported)
+}
+
+async function refreshLivelyState(): Promise<void> {
+  try {
+    applyLivelyState(await window.petAPI.getLivelyState())
+  } catch (error) {
+    setLivelyStatus(`读取动态壁纸状态失败：${errorText(error)}`, true)
+  }
+}
+
+async function persistDynamicConfig(next: DynamicWallpaperConfig): Promise<void> {
+  const fallback = currentLivelyState?.config
+  try {
+    applyLivelyState(await window.petAPI.saveLivelyConfig(next))
+  } catch (error) {
+    if (fallback) applyLivelyState({ ...currentLivelyState!, config: fallback })
+    setLivelyStatus(`保存动态壁纸设置失败：${errorText(error)}`, true)
+  }
+}
+
+function setDynamicBusy(value: boolean): void {
+  livelyBusy = value
+  dynamicEnabledEl.disabled = value
+  dynamicApplyBtn.disabled = value
+  dynamicPreviewBtn.disabled = value
+  dynamicRestoreBtn.disabled = value
+  dynamicFolderBtn.disabled = value
+}
+
+async function runLivelyAction(
+  action: () => Promise<LivelyActionResult>,
+  busyMessage: string
+): Promise<void> {
+  if (livelyBusy) return
+  setDynamicBusy(true)
+  setLivelyStatus(busyMessage)
+  try {
+    const result = await action()
+    if (result.state) applyLivelyState(result.state)
+    if (result.ok) {
+      setLivelyStatus(result.hint ?? '操作完成')
+      if (result.packageDir) {
+        themeWallpaperStatusEl.textContent = `壁纸包：${result.packageDir}`
+      }
+    } else {
+      setLivelyStatus(
+        [result.error, result.hint].filter(Boolean).join(' — ') || '操作失败',
+        true
+      )
+    }
+  } catch (error) {
+    setLivelyStatus(`操作失败：${errorText(error)}`, true)
+  } finally {
+    setDynamicBusy(false)
+  }
+}
+
+function previewImages(): HTMLImageElement[] {
+  return [previewImgA, previewImgB]
+}
+
+function setPreviewImage(src: string, immediate: boolean): void {
+  if (!src) return
+  const images = previewImages()
+  if (immediate) {
+    images[previewActiveLayer].src = src
+    previewLayers[previewActiveLayer].classList.add('active')
+    previewLayers[1 - previewActiveLayer].classList.remove('active')
+    return
+  }
+  const next = 1 - previewActiveLayer
+  images[next].src = src
+  void previewLayers[next].offsetWidth
+  previewLayers[next].classList.add('active')
+  previewLayers[previewActiveLayer].classList.remove('active')
+  previewActiveLayer = next
+}
+
+function updatePreviewAt(minutes: number, immediate = false): void {
+  const state = currentLivelyState
+  if (!state) return
+  const config = state.config
+  previewTimeEl.value = String(minutes)
+  previewClockEl.textContent = formatClockTime(minutes)
+  previewDialogEl.style.setProperty(
+    '--preview-transition',
+    `${config.transitionMs}ms`
+  )
+  if (config.standaloneMode !== 'off') {
+    setPreviewImage(wallpaperPreviewUrl(config.standaloneMode), immediate)
+    previewSlotEl.textContent = '独立图静态'
+    previewCaptionEl.textContent = `${wallpaperDisplayName(config.standaloneMode)} · 独立图不参与每日轮换`
+    return
+  }
+  const slot = resolveSlot(config.slots, minutes)
+  if (!slot) return
+  previewSlotEl.textContent = `${slot.label} · ${slot.time}`
+  previewCaptionEl.textContent = `${wallpaperDisplayName(slot.wallpaperId)} · 交叉淡入 ${(config.transitionMs / 1000).toFixed(1)} 秒`
+  if (slot.id !== previewSlotId) {
+    previewSlotId = slot.id
+    setPreviewImage(wallpaperPreviewUrl(slot.wallpaperId), immediate)
+  }
+}
+
+function openWallpaperPreview(minutes?: number): void {
+  if (!currentLivelyState) return
+  const config = currentLivelyState.config
+  previewSlotId = ''
+  previewDialogEl.classList.remove('hidden')
+  updatePreviewAt(
+    minutes ?? minutesInTimezone(new Date(), config.timezone),
+    true
+  )
+}
+
+function closeWallpaperPreview(): void {
+  previewDialogEl.classList.add('hidden')
+}
+
+function refreshDynamicClock(): void {
+  if (!currentLivelyState || themeDialogEl.classList.contains('hidden')) return
+  renderTimeAxis(currentLivelyState.config)
+  updateDynamicPreview(currentLivelyState.config)
+}
+
 function openThemeDialog(): void {
   applyTheme(currentTheme)
   closeFloatingMenus()
   themeDialogEl.classList.remove('hidden')
   void refreshWallpaperList()
+  void refreshLivelyState()
+  if (dynamicClockTimer) window.clearInterval(dynamicClockTimer)
+  dynamicClockTimer = window.setInterval(refreshDynamicClock, 60000)
 }
 
 function closeThemeDialog(): void {
   themeDialogEl.classList.add('hidden')
+  closeWallpaperPreview()
+  if (dynamicClockTimer) {
+    window.clearInterval(dynamicClockTimer)
+    dynamicClockTimer = null
+  }
 }
 
 function toggleOptions(): void {
@@ -2172,6 +2568,7 @@ optionsRefreshBtn.addEventListener('click', () => {
 optionsOpenModelsBtn.addEventListener('click', () => {
   void window.petAPI.openModelsDir()
 })
+optionsOpenThemeBtn.addEventListener('click', () => openThemeDialog())
 themeBackgroundEl.addEventListener('input', previewThemeFromControls)
 themeAccentEl.addEventListener('input', previewThemeFromControls)
 themeOpacityEl.addEventListener('input', previewThemeFromControls)
@@ -2190,6 +2587,102 @@ themeResetBtn.addEventListener('click', () => {
 themeDialogEl.addEventListener('click', (event) => {
   if (event.target === themeDialogEl) closeThemeDialog()
 })
+
+dynamicSettingsToggle.addEventListener('click', () => {
+  const hidden = dynamicSettingsBody.classList.toggle('hidden')
+  dynamicSettingsToggle.textContent = hidden ? '时间表与选项 ▾' : '时间表与选项 ▴'
+})
+dynamicSlotsEl.addEventListener('change', (event) => {
+  const target = event.target as HTMLInputElement | HTMLSelectElement | null
+  if (!currentLivelyState || !target?.dataset.slotId) return
+  const slotId = target.dataset.slotId
+  const field = target.dataset.field
+  const slots = currentLivelyState.config.slots.map((slot) => {
+    if (slot.id !== slotId) return slot
+    if (field === 'time') return { ...slot, time: target.value }
+    if (field === 'wallpaper') return { ...slot, wallpaperId: target.value }
+    return slot
+  })
+  void persistDynamicConfig({ ...currentLivelyState.config, slots })
+})
+dynamicTransitionEl.addEventListener('input', () => {
+  dynamicTransitionValueEl.textContent = `${Number(dynamicTransitionEl.value).toFixed(1)} 秒`
+})
+dynamicTransitionEl.addEventListener('change', () => {
+  if (!currentLivelyState) return
+  void persistDynamicConfig({
+    ...currentLivelyState.config,
+    transitionMs: Math.round(Number(dynamicTransitionEl.value) * 1000)
+  })
+})
+dynamicTimezoneEl.addEventListener('change', () => {
+  if (!currentLivelyState) return
+  void persistDynamicConfig({
+    ...currentLivelyState.config,
+    timezone: dynamicTimezoneEl.value
+  })
+})
+dynamicStandaloneEl.addEventListener('change', () => {
+  if (!currentLivelyState) return
+  void persistDynamicConfig({
+    ...currentLivelyState.config,
+    standaloneMode: dynamicStandaloneEl.value as StandaloneWallpaperMode
+  })
+})
+dynamicEnabledEl.addEventListener('change', () => {
+  if (dynamicEnabledEl.checked) {
+    void runLivelyAction(
+      () => window.petAPI.applyLivelyWallpaper(),
+      '正在生成并应用动态壁纸…'
+    )
+  } else {
+    void runLivelyAction(
+      () => window.petAPI.restoreStaticWallpaper(),
+      '正在恢复静态壁纸…'
+    )
+  }
+})
+dynamicPreviewBtn.addEventListener('click', () => openWallpaperPreview())
+dynamicApplyBtn.addEventListener('click', () => {
+  void runLivelyAction(
+    () => window.petAPI.applyLivelyWallpaper(),
+    '正在生成并应用动态壁纸…'
+  )
+})
+dynamicRestoreBtn.addEventListener('click', () => {
+  void runLivelyAction(
+    () => window.petAPI.restoreStaticWallpaper(),
+    '正在恢复静态壁纸…'
+  )
+})
+dynamicFolderBtn.addEventListener('click', () => {
+  void runLivelyAction(
+    () => window.petAPI.openLivelyPackageFolder(),
+    '正在生成壁纸包…'
+  )
+})
+previewTimeEl.addEventListener('input', () =>
+  updatePreviewAt(Number(previewTimeEl.value))
+)
+previewNowBtn.addEventListener('click', () => {
+  if (!currentLivelyState) return
+  previewSlotId = ''
+  updatePreviewAt(
+    minutesInTimezone(new Date(), currentLivelyState.config.timezone),
+    true
+  )
+})
+previewOpenBtn.addEventListener('click', () => {
+  void runLivelyAction(
+    () => window.petAPI.openLivelyPreview(),
+    '正在打开真实壁纸预览…'
+  )
+})
+previewCloseBtn.addEventListener('click', closeWallpaperPreview)
+previewDoneBtn.addEventListener('click', closeWallpaperPreview)
+previewDialogEl.addEventListener('click', (event) => {
+  if (event.target === previewDialogEl) closeWallpaperPreview()
+})
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
   if (!confirmDialogEl.classList.contains('hidden')) {
@@ -2198,6 +2691,10 @@ window.addEventListener('keydown', (event) => {
   }
   if (!managerEl.classList.contains('hidden')) {
     closeModelManager()
+    return
+  }
+  if (!previewDialogEl.classList.contains('hidden')) {
+    closeWallpaperPreview()
     return
   }
   if (!themeDialogEl.classList.contains('hidden')) {

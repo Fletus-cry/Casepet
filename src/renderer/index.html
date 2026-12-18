@@ -224,6 +224,7 @@
           <button id="model-rename-btn" type="button">重命名</button>
         </div>
         <div class="btn-row compact-row">
+          <button id="options-open-theme" type="button">壁纸与主题</button>
           <button id="options-open-models" type="button">模型文件夹</button>
         </div>
         <div class="btn-row compact-row">
@@ -272,14 +273,16 @@
       </div>
     </div>
     <div id="theme-dialog" class="theme-backdrop hidden">
-      <section class="theme-card" role="dialog" aria-modal="true" aria-label="更改主题">
+      <section class="theme-card" role="dialog" aria-modal="true" aria-label="壁纸与主题">
         <header class="theme-head">
           <div>
-            <p class="theme-title">更改主题</p>
-            <p class="theme-subtitle">调整 Casepet 的背景与互动颜色</p>
+            <p class="theme-title">壁纸与主题</p>
+            <p class="theme-subtitle">静态壁纸、时间轴动态壁纸与界面配色</p>
           </div>
           <button id="theme-close" class="icon-btn" type="button" title="关闭">×</button>
         </header>
+
+        <div class="theme-section-title first">界面配色</div>
         <div class="theme-row">
           <span>背景颜色</span>
           <input id="theme-background" type="color" value="#121418" />
@@ -302,16 +305,118 @@
           value="90"
           aria-label="背景透明度"
         />
-        <div class="theme-section-title">系统壁纸</div>
-        <div id="theme-wallpapers" class="theme-wallpapers"></div>
+
+        <div class="theme-section-title">静态壁纸</div>
+        <p class="theme-section-desc">点击缩略图立即更换系统壁纸，并停用动态壁纸。</p>
+        <div id="theme-wallpapers" class="wallpaper-groups"></div>
         <button id="theme-wallpaper-more" class="theme-more-btn" type="button">
           更多背景…（在浏览器中打开）
         </button>
+
+        <div class="theme-section-title">动态时间壁纸</div>
+        <div class="dynamic-card">
+          <div class="dynamic-thumb">
+            <img id="dynamic-preview-img" alt="动态壁纸当前时段预览" />
+            <span id="dynamic-preview-tag" class="dynamic-thumb-tag">清晨</span>
+          </div>
+          <div class="dynamic-card-body">
+            <div class="dynamic-card-head">
+              <div>
+                <p class="dynamic-card-title">时间轴 · 交叉淡入</p>
+                <p id="dynamic-subtitle" class="dynamic-card-subtitle">
+                  05:30 清晨 · 11:00 白天 · 17:30 黄昏 · 20:30 夜晚
+                </p>
+              </div>
+              <label class="switch" title="启用动态时间壁纸">
+                <input id="dynamic-enabled" type="checkbox" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div id="dynamic-axis" class="time-axis" role="group" aria-label="时段轴"></div>
+            <div class="dynamic-card-actions">
+              <button id="dynamic-preview-btn" type="button">预览</button>
+              <button id="dynamic-apply-btn" class="primary" type="button">应用</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="dynamic-settings">
+          <button id="dynamic-settings-toggle" class="theme-more-btn" type="button">
+            时间表与选项 ▾
+          </button>
+          <div id="dynamic-settings-body" class="dynamic-settings-body hidden">
+            <div id="dynamic-slots" class="dynamic-slots"></div>
+            <div class="theme-row">
+              <span>过渡时长</span>
+              <span id="dynamic-transition-value" class="theme-value">4.0 秒</span>
+            </div>
+            <input
+              id="dynamic-transition"
+              class="theme-range"
+              type="range"
+              min="0"
+              max="15"
+              step="0.5"
+              value="4"
+              aria-label="交叉淡入淡出时长"
+            />
+            <div class="theme-row theme-row-stack">
+              <span>时区</span>
+              <select id="dynamic-timezone" class="theme-select" aria-label="动态壁纸时区"></select>
+            </div>
+            <div class="theme-row theme-row-stack">
+              <span>独立图静态模式</span>
+              <select id="dynamic-standalone" class="theme-select" aria-label="独立图静态模式"></select>
+            </div>
+            <p class="theme-hint">
+              独立图只作为静态模式，不参与每日轮换；04 阴雨当前映射到白天，可在上方改为其他图片。
+            </p>
+          </div>
+        </div>
+
+        <div class="dynamic-footer">
+          <button id="dynamic-restore-btn" type="button">恢复静态壁纸</button>
+          <button id="dynamic-folder-btn" type="button">壁纸包目录</button>
+        </div>
+        <p id="lively-status" class="lively-status"></p>
         <p id="theme-wallpaper-status" class="theme-wallpaper-status"></p>
-        <p class="theme-hint">其他按钮统一使用炭灰 #4A4741。</p>
         <div class="theme-actions">
-          <button id="theme-reset" type="button">重置</button>
+          <button id="theme-reset" type="button">重置配色</button>
           <button id="theme-done" class="primary" type="button">完成</button>
+        </div>
+      </section>
+    </div>
+    <div id="wallpaper-preview" class="preview-backdrop hidden">
+      <section class="preview-card" role="dialog" aria-modal="true" aria-label="动态壁纸预览">
+        <header class="preview-head">
+          <div>
+            <p class="preview-title">动态壁纸预览</p>
+            <p id="preview-caption" class="preview-caption"></p>
+          </div>
+          <button id="preview-close" class="icon-btn" type="button" title="关闭">×</button>
+        </header>
+        <div class="preview-stage">
+          <div class="preview-layer active"><img id="preview-img-a" alt="" /></div>
+          <div class="preview-layer"><img id="preview-img-b" alt="" /></div>
+        </div>
+        <input
+          id="preview-time"
+          class="theme-range"
+          type="range"
+          min="0"
+          max="1439"
+          step="1"
+          value="330"
+          aria-label="模拟时间"
+        />
+        <div class="preview-meta">
+          <span id="preview-clock" class="preview-clock">05:30</span>
+          <span id="preview-slot" class="preview-slot">清晨</span>
+        </div>
+        <div class="preview-actions">
+          <button id="preview-now" type="button">现在</button>
+          <button id="preview-open" type="button">在浏览器中打开</button>
+          <button id="preview-done" class="primary" type="button">关闭</button>
         </div>
       </section>
     </div>
