@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
+  DynamicWallpaperActionResult,
   DynamicWallpaperConfig,
-  LivelyActionResult,
-  LivelyState
+  DynamicWallpaperState
 } from '../shared/wallpapers'
 import type {
   AutoPlayState,
@@ -96,22 +96,27 @@ const api = {
     ipcRenderer.invoke('wallpaper:apply', id) as Promise<WallpaperApplyResult>,
   openWallpaperGallery: (): Promise<void> =>
     ipcRenderer.invoke('wallpaper:open-gallery') as Promise<void>,
-  getLivelyState: (): Promise<LivelyState> =>
-    ipcRenderer.invoke('lively:get-state') as Promise<LivelyState>,
-  saveLivelyConfig: (config: DynamicWallpaperConfig): Promise<LivelyState> =>
-    ipcRenderer.invoke('lively:save-config', config) as Promise<LivelyState>,
-  generateLivelyWallpaper: (): Promise<LivelyActionResult> =>
-    ipcRenderer.invoke('lively:generate') as Promise<LivelyActionResult>,
-  installLivelyWallpaper: (): Promise<LivelyActionResult> =>
-    ipcRenderer.invoke('lively:install') as Promise<LivelyActionResult>,
-  applyLivelyWallpaper: (): Promise<LivelyActionResult> =>
-    ipcRenderer.invoke('lively:apply') as Promise<LivelyActionResult>,
-  restoreStaticWallpaper: (): Promise<LivelyActionResult> =>
-    ipcRenderer.invoke('lively:restore-static') as Promise<LivelyActionResult>,
-  openLivelyPreview: (): Promise<LivelyActionResult> =>
-    ipcRenderer.invoke('lively:preview') as Promise<LivelyActionResult>,
-  openLivelyPackageFolder: (): Promise<LivelyActionResult> =>
-    ipcRenderer.invoke('lively:open-folder') as Promise<LivelyActionResult>,
+  getDynamicWallpaperState: (): Promise<DynamicWallpaperState> =>
+    ipcRenderer.invoke('dynamic-wallpaper:get-state') as Promise<DynamicWallpaperState>,
+  saveDynamicWallpaperConfig: (
+    config: DynamicWallpaperConfig
+  ): Promise<DynamicWallpaperState> =>
+    ipcRenderer.invoke(
+      'dynamic-wallpaper:save-config',
+      config
+    ) as Promise<DynamicWallpaperState>,
+  applyDynamicWallpaper: (): Promise<DynamicWallpaperActionResult> =>
+    ipcRenderer.invoke('dynamic-wallpaper:apply') as Promise<DynamicWallpaperActionResult>,
+  stopDynamicWallpaper: (): Promise<DynamicWallpaperActionResult> =>
+    ipcRenderer.invoke('dynamic-wallpaper:stop') as Promise<DynamicWallpaperActionResult>,
+  restoreStaticWallpaper: (): Promise<DynamicWallpaperActionResult> =>
+    ipcRenderer.invoke(
+      'dynamic-wallpaper:restore-static'
+    ) as Promise<DynamicWallpaperActionResult>,
+  openDynamicWallpaperPreview: (): Promise<DynamicWallpaperActionResult> =>
+    ipcRenderer.invoke('dynamic-wallpaper:preview') as Promise<DynamicWallpaperActionResult>,
+  openDynamicWallpaperExportFolder: (): Promise<DynamicWallpaperActionResult> =>
+    ipcRenderer.invoke('dynamic-wallpaper:open-export') as Promise<DynamicWallpaperActionResult>,
   setPerformanceMode: (mode: PerformanceMode): Promise<PerformanceMode> =>
     ipcRenderer.invoke('settings:set-performance-mode', mode) as Promise<PerformanceMode>,
   getAutoLaunch: (): Promise<boolean> =>

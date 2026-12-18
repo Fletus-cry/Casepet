@@ -11,7 +11,7 @@ Casepet 使用了以下第三方组件、字体和游戏素材。各组件的版
 | Electron | 33.4.11 | MIT | 桌面应用运行时 |
 | PixiJS | 6.5.10 | MIT | WebGL 渲染 |
 | pixi-live2d-display | 0.4.0 | MIT | Live2D 模型显示 |
-| koffi | 3.4.0 | MIT | 调用 Windows `SystemParametersInfoW` 设置壁纸 |
+| koffi | 3.4.0 | MIT | 调用 Windows Win32（桌面层、窗口与系统壁纸） |
 | adm-zip | 0.5.18 | MIT | ZIP 模型包解压 |
 | Live2D Cubism Core | 随 `src/renderer/public/cubism/live2dcubismcore.min.js` 分发 | Live2D Cubism SDK 专有许可 | Live2D 核心运行时 |
 | Spine Runtimes（spine-webgl） | 随 `src/renderer/public/spine/spine-webgl.min.js` 分发 | Spine Runtimes License | Spine 模型渲染 |

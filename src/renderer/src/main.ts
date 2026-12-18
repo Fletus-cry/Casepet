@@ -22,8 +22,8 @@ import {
   resolveSlot,
   resolveSlotIndex,
   type DynamicWallpaperConfig,
-  type LivelyActionResult,
-  type LivelyState,
+  type DynamicWallpaperActionResult,
+  type DynamicWallpaperState,
   type StandaloneWallpaperMode,
   type WallpaperScene
 } from '../../shared/wallpapers'
@@ -163,7 +163,7 @@ const dynamicTimezoneEl =
   document.querySelector<HTMLSelectElement>('#dynamic-timezone')!
 const dynamicStandaloneEl =
   document.querySelector<HTMLSelectElement>('#dynamic-standalone')!
-const livelyStatusEl = document.querySelector<HTMLParagraphElement>('#lively-status')!
+const dynamicStatusEl = document.querySelector<HTMLParagraphElement>('#dynamic-status')!
 const previewDialogEl = document.querySelector<HTMLDivElement>('#wallpaper-preview')!
 const previewCaptionEl =
   document.querySelector<HTMLParagraphElement>('#preview-caption')!
@@ -1046,7 +1046,7 @@ function openOptions(): void {
   updateModelSelect()
   updateDynamicEntry()
   void refreshWallpaperList()
-  void refreshLivelyState()
+  void refreshDynamicState()
   scheduleDesktopRegion()
 }
 
@@ -1108,8 +1108,8 @@ function previewThemeFromControls(): void {
 
 const SCENE_ORDER: WallpaperScene[] = ['wave', 'garden', 'standalone']
 let wallpaperItems: WallpaperInfo[] = []
-let currentLivelyState: LivelyState | null = null
-let livelyBusy = false
+let currentDynamicState: DynamicWallpaperState | null = null
+let dynamicBusy = false
 let dynamicSlotsSignature = ''
 let dynamicClockTimer: number | null = null
 let previewSlotId = ''
@@ -1128,7 +1128,7 @@ function wallpaperDisplayName(id: string): string {
 
 // 主选项面板顶部的时间动态壁纸入口：缩略图 + 四时段轴 + 启用状态
 function updateDynamicEntry(): void {
-  const config = currentLivelyState?.config ?? createDefaultDynamicWallpaper()
+  const config = currentDynamicState?.config ?? createDefaultDynamicWallpaper()
   const minutes = minutesInTimezone(new Date(), config.timezone)
   const standalone =
     config.standaloneMode === 'off' ? null : config.standaloneMode
@@ -1136,7 +1136,7 @@ function updateDynamicEntry(): void {
   const wallpaperId = standalone ?? slot?.wallpaperId
   if (wallpaperId) dynamicEntryThumb.src = wallpaperPreviewUrl(wallpaperId)
 
-  const enabled = currentLivelyState?.config.enabled === true
+  const enabled = currentDynamicState?.config.enabled === true
   dynamicEntryState.textContent = enabled ? '已启用' : '未启用'
   dynamicEntryState.classList.toggle('on', enabled)
 
@@ -1222,7 +1222,7 @@ async function refreshWallpaperList(): Promise<void> {
     wallpaperItems = await window.petAPI.listWallpapers()
     renderWallpapers(wallpaperItems)
     updateDynamicEntry()
-    if (currentLivelyState) updateDynamicPreview(currentLivelyState.config)
+    if (currentDynamicState) updateDynamicPreview(currentDynamicState.config)
   } catch (error) {
     themeWallpaperStatusEl.textContent = `壁纸列表读取失败：${errorText(error)}`
   }
@@ -1239,7 +1239,7 @@ async function applyWallpaperItem(
     themeWallpaperStatusEl.textContent = result.ok
       ? `已更换为「${item.name}」，动态壁纸已停用`
       : result.error ?? '更换壁纸失败'
-    if (result.ok) await refreshLivelyState()
+    if (result.ok) await refreshDynamicState()
   } catch (error) {
     themeWallpaperStatusEl.textContent = `更换壁纸失败：${errorText(error)}`
   } finally {
@@ -1247,20 +1247,26 @@ async function applyWallpaperItem(
   }
 }
 
-function setLivelyStatus(message: string, isError = false): void {
-  livelyStatusEl.textContent = message
-  livelyStatusEl.classList.toggle('error', isError)
+function setDynamicStatus(message: string, isError = false): void {
+  dynamicStatusEl.textContent = message
+  dynamicStatusEl.classList.toggle('error', isError)
 }
 
-function describeLivelyStatus(state: LivelyState): string {
+function describeHostStatus(state: DynamicWallpaperState): string {
   const status = state.status
   if (!status.supported) {
-    return '当前系统不支持 Lively 集成（仅 Windows）；仍可生成壁纸包并用浏览器预览。'
+    return '内置动态壁纸宿主目前仅支持 Windows；仍可使用面板内的时段预览。'
+  }
+  if (!status.running) {
+    return status.lastAppliedAt
+      ? `未启用 · 上次应用：${new Date(status.lastAppliedAt).toLocaleString()}`
+      : '未启用 · 启用后壁纸窗口会挂到桌面图标下方'
   }
   const parts = [
-    status.libraryDir ? '壁纸库：已找到' : '壁纸库：未找到',
-    status.executablePath ? 'Lively.exe：已找到' : 'Lively.exe：未找到',
-    status.installed ? '已复制到壁纸库' : '未复制到壁纸库'
+    '宿主运行中',
+    status.attached
+      ? `已挂载：${status.hostClass || 'WorkerW'}`
+      : '挂载状态异常，正在自动恢复'
   ]
   if (status.lastAppliedAt) {
     parts.push(`上次应用：${new Date(status.lastAppliedAt).toLocaleString()}`)
@@ -1389,8 +1395,8 @@ function updateDynamicPreview(config: DynamicWallpaperConfig): void {
     .join(' · ')
 }
 
-function applyLivelyState(state: LivelyState): void {
-  currentLivelyState = state
+function applyDynamicState(state: DynamicWallpaperState): void {
+  currentDynamicState = state
   const config = state.config
   dynamicEnabledEl.checked = config.enabled
   dynamicTransitionEl.value = String(config.transitionMs / 1000)
@@ -1401,29 +1407,29 @@ function applyLivelyState(state: LivelyState): void {
   updateDynamicPreview(config)
   renderTimeAxis(config)
   updateDynamicEntry()
-  setLivelyStatus(describeLivelyStatus(state), !state.status.supported)
+  setDynamicStatus(describeHostStatus(state), !state.status.supported)
 }
 
-async function refreshLivelyState(): Promise<void> {
+async function refreshDynamicState(): Promise<void> {
   try {
-    applyLivelyState(await window.petAPI.getLivelyState())
+    applyDynamicState(await window.petAPI.getDynamicWallpaperState())
   } catch (error) {
-    setLivelyStatus(`读取动态壁纸状态失败：${errorText(error)}`, true)
+    setDynamicStatus(`读取动态壁纸状态失败：${errorText(error)}`, true)
   }
 }
 
 async function persistDynamicConfig(next: DynamicWallpaperConfig): Promise<void> {
-  const fallback = currentLivelyState?.config
+  const fallback = currentDynamicState?.config
   try {
-    applyLivelyState(await window.petAPI.saveLivelyConfig(next))
+    applyDynamicState(await window.petAPI.saveDynamicWallpaperConfig(next))
   } catch (error) {
-    if (fallback) applyLivelyState({ ...currentLivelyState!, config: fallback })
-    setLivelyStatus(`保存动态壁纸设置失败：${errorText(error)}`, true)
+    if (fallback) applyDynamicState({ ...currentDynamicState!, config: fallback })
+    setDynamicStatus(`保存动态壁纸设置失败：${errorText(error)}`, true)
   }
 }
 
 function setDynamicBusy(value: boolean): void {
-  livelyBusy = value
+  dynamicBusy = value
   dynamicEnabledEl.disabled = value
   dynamicApplyBtn.disabled = value
   dynamicPreviewBtn.disabled = value
@@ -1431,29 +1437,29 @@ function setDynamicBusy(value: boolean): void {
   dynamicFolderBtn.disabled = value
 }
 
-async function runLivelyAction(
-  action: () => Promise<LivelyActionResult>,
+async function runDynamicAction(
+  action: () => Promise<DynamicWallpaperActionResult>,
   busyMessage: string
 ): Promise<void> {
-  if (livelyBusy) return
+  if (dynamicBusy) return
   setDynamicBusy(true)
-  setLivelyStatus(busyMessage)
+  setDynamicStatus(busyMessage)
   try {
     const result = await action()
-    if (result.state) applyLivelyState(result.state)
+    if (result.state) applyDynamicState(result.state)
     if (result.ok) {
-      setLivelyStatus(result.hint ?? '操作完成')
-      if (result.packageDir) {
-        themeWallpaperStatusEl.textContent = `壁纸包：${result.packageDir}`
+      setDynamicStatus(result.hint ?? '操作完成')
+      if (result.exportDir) {
+        themeWallpaperStatusEl.textContent = `导出目录：${result.exportDir}`
       }
     } else {
-      setLivelyStatus(
+      setDynamicStatus(
         [result.error, result.hint].filter(Boolean).join(' — ') || '操作失败',
         true
       )
     }
   } catch (error) {
-    setLivelyStatus(`操作失败：${errorText(error)}`, true)
+    setDynamicStatus(`操作失败：${errorText(error)}`, true)
   } finally {
     setDynamicBusy(false)
   }
@@ -1481,7 +1487,7 @@ function setPreviewImage(src: string, immediate: boolean): void {
 }
 
 function updatePreviewAt(minutes: number, immediate = false): void {
-  const state = currentLivelyState
+  const state = currentDynamicState
   if (!state) return
   const config = state.config
   previewTimeEl.value = String(minutes)
@@ -1507,8 +1513,8 @@ function updatePreviewAt(minutes: number, immediate = false): void {
 }
 
 function openWallpaperPreview(minutes?: number): void {
-  if (!currentLivelyState) return
-  const config = currentLivelyState.config
+  if (!currentDynamicState) return
+  const config = currentDynamicState.config
   previewSlotId = ''
   previewDialogEl.classList.remove('hidden')
   updatePreviewAt(
@@ -1522,9 +1528,9 @@ function closeWallpaperPreview(): void {
 }
 
 function refreshDynamicClock(): void {
-  if (!currentLivelyState || themeDialogEl.classList.contains('hidden')) return
-  renderTimeAxis(currentLivelyState.config)
-  updateDynamicPreview(currentLivelyState.config)
+  if (!currentDynamicState || themeDialogEl.classList.contains('hidden')) return
+  renderTimeAxis(currentDynamicState.config)
+  updateDynamicPreview(currentDynamicState.config)
   updateDynamicEntry()
 }
 
@@ -1533,7 +1539,7 @@ function openThemeDialog(): void {
   closeFloatingMenus()
   themeDialogEl.classList.remove('hidden')
   void refreshWallpaperList()
-  void refreshLivelyState()
+  void refreshDynamicState()
   if (dynamicClockTimer) window.clearInterval(dynamicClockTimer)
   dynamicClockTimer = window.setInterval(refreshDynamicClock, 60000)
 }
@@ -2665,88 +2671,88 @@ dynamicSettingsToggle.addEventListener('click', () => {
 })
 dynamicSlotsEl.addEventListener('change', (event) => {
   const target = event.target as HTMLInputElement | HTMLSelectElement | null
-  if (!currentLivelyState || !target?.dataset.slotId) return
+  if (!currentDynamicState || !target?.dataset.slotId) return
   const slotId = target.dataset.slotId
   const field = target.dataset.field
-  const slots = currentLivelyState.config.slots.map((slot) => {
+  const slots = currentDynamicState.config.slots.map((slot) => {
     if (slot.id !== slotId) return slot
     if (field === 'time') return { ...slot, time: target.value }
     if (field === 'wallpaper') return { ...slot, wallpaperId: target.value }
     return slot
   })
-  void persistDynamicConfig({ ...currentLivelyState.config, slots })
+  void persistDynamicConfig({ ...currentDynamicState.config, slots })
 })
 dynamicTransitionEl.addEventListener('input', () => {
   dynamicTransitionValueEl.textContent = `${Number(dynamicTransitionEl.value).toFixed(1)} 秒`
 })
 dynamicTransitionEl.addEventListener('change', () => {
-  if (!currentLivelyState) return
+  if (!currentDynamicState) return
   void persistDynamicConfig({
-    ...currentLivelyState.config,
+    ...currentDynamicState.config,
     transitionMs: Math.round(Number(dynamicTransitionEl.value) * 1000)
   })
 })
 dynamicTimezoneEl.addEventListener('change', () => {
-  if (!currentLivelyState) return
+  if (!currentDynamicState) return
   void persistDynamicConfig({
-    ...currentLivelyState.config,
+    ...currentDynamicState.config,
     timezone: dynamicTimezoneEl.value
   })
 })
 dynamicStandaloneEl.addEventListener('change', () => {
-  if (!currentLivelyState) return
+  if (!currentDynamicState) return
   void persistDynamicConfig({
-    ...currentLivelyState.config,
+    ...currentDynamicState.config,
     standaloneMode: dynamicStandaloneEl.value as StandaloneWallpaperMode
   })
 })
 dynamicEnabledEl.addEventListener('change', () => {
   if (dynamicEnabledEl.checked) {
-    void runLivelyAction(
-      () => window.petAPI.applyLivelyWallpaper(),
-      '正在生成并应用动态壁纸…'
+    void runDynamicAction(
+      () => window.petAPI.applyDynamicWallpaper(),
+      '正在启用内置动态壁纸…'
     )
   } else {
-    void runLivelyAction(
-      () => window.petAPI.restoreStaticWallpaper(),
-      '正在恢复静态壁纸…'
+    void runDynamicAction(
+      () => window.petAPI.stopDynamicWallpaper(),
+      '正在停止动态壁纸…'
     )
   }
 })
 dynamicPreviewBtn.addEventListener('click', () => openWallpaperPreview())
 dynamicApplyBtn.addEventListener('click', () => {
-  void runLivelyAction(
-    () => window.petAPI.applyLivelyWallpaper(),
-    '正在生成并应用动态壁纸…'
+  void runDynamicAction(
+    () => window.petAPI.applyDynamicWallpaper(),
+    '正在启用内置动态壁纸…'
   )
 })
 dynamicRestoreBtn.addEventListener('click', () => {
-  void runLivelyAction(
+  void runDynamicAction(
     () => window.petAPI.restoreStaticWallpaper(),
     '正在恢复静态壁纸…'
   )
 })
 dynamicFolderBtn.addEventListener('click', () => {
-  void runLivelyAction(
-    () => window.petAPI.openLivelyPackageFolder(),
-    '正在生成壁纸包…'
+  void runDynamicAction(
+    () => window.petAPI.openDynamicWallpaperExportFolder(),
+    '正在导出 Lively 包…'
   )
 })
 previewTimeEl.addEventListener('input', () =>
   updatePreviewAt(Number(previewTimeEl.value))
 )
 previewNowBtn.addEventListener('click', () => {
-  if (!currentLivelyState) return
+  if (!currentDynamicState) return
   previewSlotId = ''
   updatePreviewAt(
-    minutesInTimezone(new Date(), currentLivelyState.config.timezone),
+    minutesInTimezone(new Date(), currentDynamicState.config.timezone),
     true
   )
 })
 previewOpenBtn.addEventListener('click', () => {
-  void runLivelyAction(
-    () => window.petAPI.openLivelyPreview(),
-    '正在打开真实壁纸预览…'
+  void runDynamicAction(
+    () => window.petAPI.openDynamicWallpaperPreview(),
+    '正在导出并打开浏览器预览…'
   )
 })
 previewCloseBtn.addEventListener('click', closeWallpaperPreview)

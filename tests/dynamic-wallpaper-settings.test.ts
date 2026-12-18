@@ -3,29 +3,29 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createDefaultLivelySettings } from '../src/shared/wallpapers'
+import { createDefaultDynamicWallpaperSettings } from '../src/shared/wallpapers'
 import {
-  normalizeLivelySettings,
-  readLivelySettings,
-  writeLivelySettings
-} from '../src/main/lively-settings'
+  normalizeDynamicWallpaperSettings,
+  readDynamicWallpaperSettings,
+  writeDynamicWallpaperSettings
+} from '../src/main/dynamic-wallpaper-settings'
 
 test('配置文件缺失时返回默认动态壁纸设置', async () => {
-  const dir = await fs.mkdtemp(join(tmpdir(), 'casepet-lively-settings-'))
+  const dir = await fs.mkdtemp(join(tmpdir(), 'casepet-dynamic-settings-'))
   try {
-    const settings = await readLivelySettings(join(dir, 'missing.json'))
-    assert.deepEqual(settings, createDefaultLivelySettings())
+    const settings = await readDynamicWallpaperSettings(join(dir, 'missing.json'))
+    assert.deepEqual(settings, createDefaultDynamicWallpaperSettings())
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
 })
 
 test('配置持久化可往返保存时区、时间表、独立图与上次静态壁纸', async () => {
-  const dir = await fs.mkdtemp(join(tmpdir(), 'casepet-lively-settings-'))
-  const file = join(dir, 'settings', 'lively.json')
+  const dir = await fs.mkdtemp(join(tmpdir(), 'casepet-dynamic-settings-'))
+  const file = join(dir, 'settings', 'dynamic.json')
   try {
-    const defaults = createDefaultLivelySettings()
-    const saved = await writeLivelySettings(file, {
+    const defaults = createDefaultDynamicWallpaperSettings()
+    const saved = await writeDynamicWallpaperSettings(file, {
       ...defaults,
       dynamic: {
         ...defaults.dynamic,
@@ -38,11 +38,10 @@ test('配置持久化可往返保存时区、时间表、独立图与上次静�
         )
       },
       lastStaticWallpaperId: 'garden-night',
-      lastAppliedAt: 1790000000000,
-      installedAt: 1789999999000
+      lastAppliedAt: 1790000000000
     })
     assert.equal(saved.dynamic.enabled, true)
-    const loaded = await readLivelySettings(file)
+    const loaded = await readDynamicWallpaperSettings(file)
     assert.equal(loaded.dynamic.transitionMs, 6500)
     assert.equal(loaded.dynamic.timezone, 'Asia/Shanghai')
     assert.equal(loaded.dynamic.standaloneMode, 'spinning-wheel-2')
@@ -52,21 +51,20 @@ test('配置持久化可往返保存时区、时间表、独立图与上次静�
     )
     assert.equal(loaded.lastStaticWallpaperId, 'garden-night')
     assert.equal(loaded.lastAppliedAt, 1790000000000)
-    assert.equal(loaded.installedAt, 1789999999000)
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
 })
 
 test('损坏或不完整的配置会回退到安全默认值', async () => {
-  const dir = await fs.mkdtemp(join(tmpdir(), 'casepet-lively-settings-'))
+  const dir = await fs.mkdtemp(join(tmpdir(), 'casepet-dynamic-settings-'))
   const file = join(dir, 'broken.json')
   try {
     await fs.writeFile(file, '{ not json', 'utf8')
-    const loaded = await readLivelySettings(file)
-    assert.deepEqual(loaded, createDefaultLivelySettings())
+    const loaded = await readDynamicWallpaperSettings(file)
+    assert.deepEqual(loaded, createDefaultDynamicWallpaperSettings())
 
-    const normalized = normalizeLivelySettings({
+    const normalized = normalizeDynamicWallpaperSettings({
       dynamic: { transitionMs: -5 },
       lastStaticWallpaperId: 'not-a-wallpaper',
       lastAppliedAt: Number.NaN,
@@ -74,7 +72,6 @@ test('损坏或不完整的配置会回退到安全默认值', async () => {
     })
     assert.equal(normalized.lastStaticWallpaperId, null)
     assert.equal(normalized.lastAppliedAt, null)
-    assert.equal(normalized.installedAt, null)
     assert.equal(normalized.dynamic.transitionMs, 0)
     assert.equal(normalized.dynamic.slots.length, 4)
   } finally {

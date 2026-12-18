@@ -355,6 +355,38 @@
         standalone: Boolean(standaloneSrc),
         timezone: config.timezone
       }
+    },
+    // 宿主热更新配置时无需重载页面
+    applyConfig: function (next) {
+      if (!next || !Array.isArray(next.slots) || next.slots.length === 0) {
+        return false
+      }
+      config = next
+      slots = config.slots.slice().sort(function (a, b) {
+        return slotMinutes(a) - slotMinutes(b)
+      })
+      var nextTransition =
+        typeof config.transitionMs === 'number' && config.transitionMs >= 0
+          ? config.transitionMs
+          : 4000
+      setTransition(nextTransition)
+      standaloneMode =
+        typeof config.standaloneMode === 'string' ? config.standaloneMode : 'off'
+      standaloneSrc =
+        standaloneMode !== 'off' && typeof config.standaloneSrc === 'string'
+          ? config.standaloneSrc
+          : ''
+      timeFormatter = null
+      slots.forEach(function (slot) {
+        preload(slot.src)
+      })
+      if (standaloneSrc) preload(standaloneSrc)
+      update(false)
+      return true
+    },
+    // 锁屏 / 睡眠唤醒后由宿主调用，立即重新校准时区与时段
+    refresh: function () {
+      update(false)
     }
   }
 
