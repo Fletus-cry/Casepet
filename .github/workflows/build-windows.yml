@@ -33,6 +33,14 @@ jobs:
       - name: Package Windows artifacts
         run: npx electron-builder --win nsis portable zip --x64 --publish never
 
+      - name: Normalize portable zip name
+        shell: pwsh
+        run: |
+          $zip = 'dist/Casepet-v2.0-setup.zip'
+          if (Test-Path $zip) {
+            Rename-Item $zip 'Casepet-v2.0-portable.zip'
+          }
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
