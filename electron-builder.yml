@@ -31,13 +31,16 @@ win:
     - zh-CN
     - en-US
   icon: build/icon.png
-  artifactName: Casepet-v2.0-setup.${ext}
+  # 各 target 使用独立 artifactName，避免 nsis / portable / zip 互相覆盖。
+  # electron-builder 26 的 schema 没有顶层 zip 配置，zip 由 CI 从 win-unpacked 压缩，
+  # 并命名为 Casepet-${version}-win-x64.zip。
   # 公开仓库不写入个人证书指纹，默认不打签名。
   # 本地发布时如需沿用开发证书，可在 electron-builder 命令后追加：
   #   -c.win.signtoolOptions.certificateSha1=<证书指纹>
   #   -c.win.signtoolOptions.publisherName=UTTU Desktop Pet Dev
   # 或使用 CSC_LINK / CSC_KEY_PASSWORD 环境变量指向自己的 .pfx。
 nsis:
+  artifactName: Casepet-${version}-setup.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -45,3 +48,5 @@ nsis:
   createStartMenuShortcut: true
   include: build/installer.nsh
   shortcutName: Casepet
+portable:
+  artifactName: Casepet-${version}-portable.${ext}

@@ -15,6 +15,7 @@ import {
   TIMEZONE_OPTIONS,
   WALLPAPER_CATALOG,
   WALLPAPER_SCENE_LABELS,
+  createDefaultDynamicWallpaper,
   findWallpaper,
   formatClockTime,
   minutesInTimezone,
@@ -124,6 +125,16 @@ const themeWallpaperStatusEl =
   document.querySelector<HTMLParagraphElement>('#theme-wallpaper-status')!
 const optionsOpenThemeBtn =
   document.querySelector<HTMLButtonElement>('#options-open-theme')!
+const dynamicEntryBtn =
+  document.querySelector<HTMLButtonElement>('#dynamic-wallpaper-entry')!
+const dynamicEntryThumb =
+  document.querySelector<HTMLImageElement>('#dynamic-entry-thumb')!
+const dynamicEntryState =
+  document.querySelector<HTMLSpanElement>('#dynamic-entry-state')!
+const dynamicEntryDesc =
+  document.querySelector<HTMLSpanElement>('#dynamic-entry-desc')!
+const dynamicEntryAxis =
+  document.querySelector<HTMLSpanElement>('#dynamic-entry-axis')!
 const dynamicEnabledEl = document.querySelector<HTMLInputElement>('#dynamic-enabled')!
 const dynamicPreviewImgEl =
   document.querySelector<HTMLImageElement>('#dynamic-preview-img')!
@@ -1033,6 +1044,9 @@ function openOptions(): void {
   visibleToggleEl.checked = true
   updateAutoPlayUI()
   updateModelSelect()
+  updateDynamicEntry()
+  void refreshWallpaperList()
+  void refreshLivelyState()
   scheduleDesktopRegion()
 }
 
@@ -1112,6 +1126,56 @@ function wallpaperDisplayName(id: string): string {
   return findWallpaper(id)?.name ?? id
 }
 
+// 主选项面板顶部的时间动态壁纸入口：缩略图 + 四时段轴 + 启用状态
+function updateDynamicEntry(): void {
+  const config = currentLivelyState?.config ?? createDefaultDynamicWallpaper()
+  const minutes = minutesInTimezone(new Date(), config.timezone)
+  const standalone =
+    config.standaloneMode === 'off' ? null : config.standaloneMode
+  const slot = standalone ? null : resolveSlot(config.slots, minutes)
+  const wallpaperId = standalone ?? slot?.wallpaperId
+  if (wallpaperId) dynamicEntryThumb.src = wallpaperPreviewUrl(wallpaperId)
+
+  const enabled = currentLivelyState?.config.enabled === true
+  dynamicEntryState.textContent = enabled ? '已启用' : '未启用'
+  dynamicEntryState.classList.toggle('on', enabled)
+
+  if (standalone) {
+    dynamicEntryDesc.textContent = `独立图静态 · ${wallpaperDisplayName(standalone)}`
+  } else if (slot) {
+    dynamicEntryDesc.textContent = `当前 ${slot.label} · 按本地时间自动切换`
+  } else {
+    dynamicEntryDesc.textContent = '按本地时间在四个节点交叉淡入淡出'
+  }
+
+  dynamicEntryAxis.innerHTML = ''
+  for (const item of config.slots) {
+    const node = document.createElement('span')
+    node.className = `dynamic-entry-node${item.id === slot?.id ? ' active' : ''}`
+    const dot = document.createElement('span')
+    dot.className = 'dynamic-entry-dot'
+    const time = document.createElement('span')
+    time.className = 'dynamic-entry-time'
+    time.textContent = item.time
+    node.append(dot, time)
+    dynamicEntryAxis.appendChild(node)
+  }
+}
+
+function focusDynamicWallpaperCard(): void {
+  dynamicSettingsBody.classList.remove('hidden')
+  dynamicSettingsToggle.textContent = '时间表与选项 ▴'
+  window.requestAnimationFrame(() => {
+    const card = document.querySelector<HTMLElement>('#dynamic-card')
+    if (!card) return
+    card.scrollIntoView({ block: 'center', behavior: 'auto' })
+    card.classList.remove('highlight')
+    void card.offsetWidth
+    card.classList.add('highlight')
+    window.setTimeout(() => card.classList.remove('highlight'), 1200)
+  })
+}
+
 function renderWallpapers(items: WallpaperInfo[]): void {
   themeWallpapersEl.innerHTML = ''
   if (!items.length) {
@@ -1157,6 +1221,7 @@ async function refreshWallpaperList(): Promise<void> {
   try {
     wallpaperItems = await window.petAPI.listWallpapers()
     renderWallpapers(wallpaperItems)
+    updateDynamicEntry()
     if (currentLivelyState) updateDynamicPreview(currentLivelyState.config)
   } catch (error) {
     themeWallpaperStatusEl.textContent = `壁纸列表读取失败：${errorText(error)}`
@@ -1335,6 +1400,7 @@ function applyLivelyState(state: LivelyState): void {
   renderDynamicSlots(config)
   updateDynamicPreview(config)
   renderTimeAxis(config)
+  updateDynamicEntry()
   setLivelyStatus(describeLivelyStatus(state), !state.status.supported)
 }
 
@@ -1459,6 +1525,7 @@ function refreshDynamicClock(): void {
   if (!currentLivelyState || themeDialogEl.classList.contains('hidden')) return
   renderTimeAxis(currentLivelyState.config)
   updateDynamicPreview(currentLivelyState.config)
+  updateDynamicEntry()
 }
 
 function openThemeDialog(): void {
@@ -2569,6 +2636,10 @@ optionsOpenModelsBtn.addEventListener('click', () => {
   void window.petAPI.openModelsDir()
 })
 optionsOpenThemeBtn.addEventListener('click', () => openThemeDialog())
+dynamicEntryBtn.addEventListener('click', () => {
+  openThemeDialog()
+  focusDynamicWallpaperCard()
+})
 themeBackgroundEl.addEventListener('input', previewThemeFromControls)
 themeAccentEl.addEventListener('input', previewThemeFromControls)
 themeOpacityEl.addEventListener('input', previewThemeFromControls)
