@@ -8,7 +8,7 @@
 
 ## 截图
 
-**十四行诗 · Live2D**
+**梅蕾尔 · Live2D**
 
 <img src="docs/screenshots/sonetto-live2d.png" width="720" alt="十四行诗 Live2D 桌面立绘">
 
