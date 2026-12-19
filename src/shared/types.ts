@@ -1,4 +1,23 @@
-export type ModelKind = 'live2d' | 'spine'
+import type {
+  DynamicWallpaperActionResult,
+  DynamicWallpaperConfig,
+  DynamicWallpaperState,
+  WallpaperRegistry
+} from './wallpapers'
+
+export type ModelKind = 'live2d' | 'spine' | 'image'
+
+export type ModelVariant =
+  | 'live2d'
+  | 'chibi'
+  | 'spine'
+  | 'udimo'
+  | 'illustration'
+  | 'portrait'
+  | 'skin-card'
+  | 'avatar'
+  | 'background'
+  | 'signature'
 
 export interface ModelMeta {
   id: string
@@ -11,11 +30,21 @@ export interface ModelMeta {
   kind?: ModelKind
   // Spine 的 atlas 相对路径
   atlasFile?: string
+  // Casepet-resourse 角色包信息（单个模型也保留）
+  packId?: string
+  packSlug?: string
+  packName?: string
+  skinId?: string
+  skinName?: string
+  variant?: ModelVariant
+  // 模型菜单缩略图（相对模型目录）
+  thumbnailFile?: string
 }
 
 export interface ModelInfo extends ModelMeta {
   url: string
   atlasUrl?: string
+  thumbnailUrl?: string
 }
 
 export interface WindowBounds {
@@ -106,6 +135,9 @@ export interface ImportResult {
   ok: boolean
   canceled?: boolean
   meta?: ModelInfo
+  // 角色包导入会一次产生多个模型
+  imported?: ModelInfo[]
+  failed?: Array<{ source: string; error: string }>
   error?: string
 }
 
@@ -157,6 +189,13 @@ export interface BatchExportResult {
 export interface WallpaperInfo {
   id: string
   name: string
+  // 渲染进程缩略图地址（wallpaper://local/<id>）
+  previewUrl: string
+  groupId: string
+  groupName: string
+  category: string
+  mode: 'time' | 'static'
+  rotationEligible: boolean
 }
 
 export interface WallpaperApplyResult {
@@ -221,8 +260,16 @@ export interface PetAPI {
   exportModels(ids: string[]): Promise<BatchExportResult>
   selectModel(id: string): Promise<void>
   listWallpapers(): Promise<WallpaperInfo[]>
+  getWallpaperRegistry(): Promise<WallpaperRegistry>
   applyWallpaper(id: string): Promise<WallpaperApplyResult>
   openWallpaperGallery(): Promise<void>
+  getDynamicWallpaperState(): Promise<DynamicWallpaperState>
+  saveDynamicWallpaperConfig(config: DynamicWallpaperConfig): Promise<DynamicWallpaperState>
+  applyDynamicWallpaper(): Promise<DynamicWallpaperActionResult>
+  stopDynamicWallpaper(): Promise<DynamicWallpaperActionResult>
+  restoreStaticWallpaper(): Promise<DynamicWallpaperActionResult>
+  openDynamicWallpaperPreview(): Promise<DynamicWallpaperActionResult>
+  openDynamicWallpaperExportFolder(): Promise<DynamicWallpaperActionResult>
   setPerformanceMode(mode: PerformanceMode): Promise<PerformanceMode>
   getAutoLaunch(): Promise<boolean>
   setAutoLaunch(enabled: boolean): Promise<boolean>
