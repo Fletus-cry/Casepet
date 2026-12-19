@@ -1756,7 +1756,7 @@ body.options-mode .model-select {
   cursor: default;
 }
 
-.lively-status {
+.dynamic-status {
   min-height: 18px;
   margin: 10px 0 0;
   color: #9399a4;
@@ -1765,7 +1765,7 @@ body.options-mode .model-select {
   word-break: break-all;
 }
 
-.lively-status.error {
+.dynamic-status.error {
   color: #f0a08a;
 }
 

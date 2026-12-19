@@ -53,7 +53,7 @@
             <span id="dynamic-entry-state" class="dynamic-entry-state">未启用</span>
           </span>
           <span class="dynamic-entry-body">
-            <span class="dynamic-entry-kicker">BETA · LIVELY</span>
+            <span class="dynamic-entry-kicker">BETA · 内置宿主</span>
             <span class="dynamic-entry-title">时间动态壁纸</span>
             <span id="dynamic-entry-desc" class="dynamic-entry-desc">
               按本地时间在四个节点交叉淡入淡出
@@ -391,15 +391,16 @@
             </div>
             <p class="theme-hint">
               独立图只作为静态模式，不参与每日轮换；04 阴雨当前映射到白天，可在上方改为其他图片。
+              启用后由 Casepet 内置宿主接管桌面壁纸，无需安装 Lively。
             </p>
           </div>
         </div>
 
         <div class="dynamic-footer">
           <button id="dynamic-restore-btn" type="button">恢复静态壁纸</button>
-          <button id="dynamic-folder-btn" type="button">壁纸包目录</button>
+          <button id="dynamic-folder-btn" type="button">导出并打开目录</button>
         </div>
-        <p id="lively-status" class="lively-status"></p>
+        <p id="dynamic-status" class="dynamic-status"></p>
         <p id="theme-wallpaper-status" class="theme-wallpaper-status"></p>
         <div class="theme-actions">
           <button id="theme-reset" type="button">重置配色</button>
@@ -436,7 +437,7 @@
         </div>
         <div class="preview-actions">
           <button id="preview-now" type="button">现在</button>
-          <button id="preview-open" type="button">在浏览器中打开</button>
+          <button id="preview-open" type="button">导出并预览</button>
           <button id="preview-done" class="primary" type="button">关闭</button>
         </div>
       </section>

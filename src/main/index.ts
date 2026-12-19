@@ -58,16 +58,17 @@ import {
   saveConfig
 } from './store'
 import {
-  applyLivelyWallpaper,
-  generateLivelyWallpaper,
-  getLivelyState,
-  installLivelyWallpaper,
-  openLivelyPackageFolder,
-  openLivelyPreview,
+  applyDynamicWallpaper,
+  getDynamicWallpaperState,
+  openDynamicWallpaperExportFolder,
+  openDynamicWallpaperPreview,
   rememberStaticWallpaper,
   restoreStaticWallpaper,
-  saveLivelyConfig
-} from './lively'
+  resumeDynamicWallpaper,
+  saveDynamicWallpaperConfig,
+  shutdownDynamicWallpaper,
+  stopDynamicWallpaper
+} from './dynamic-wallpaper'
 import {
   listWallpapers,
   setSystemWallpaper,
@@ -122,6 +123,11 @@ if (process.argv.includes('--safe-gpu') || process.env.PET_SAFE_GPU === '1') {
 }
 // 显卡不可用时允许 SwiftShader 兜底，避免 Live2D 直接黑屏
 app.commandLine.appendSwitch('enable-unsafe-swiftshader')
+// 壁纸窗口被桌面图标层遮挡时仍保持渲染与计时器运行
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -136,6 +142,14 @@ protocol.registerSchemesAsPrivileged([
   },
   {
     scheme: 'wallpaper',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true
+    }
+  },
+  {
+    scheme: 'casepet-wallpaper',
     privileges: {
       standard: true,
       secure: true,
@@ -2115,16 +2129,17 @@ function registerIpc(): void {
     await shell.openExternal(WALLPAPER_GALLERY_URL)
   })
 
-  ipcMain.handle('lively:get-state', async () => getLivelyState())
-  ipcMain.handle('lively:save-config', async (_event, value: unknown) => {
-    return saveLivelyConfig(value)
+  ipcMain.handle('dynamic-wallpaper:get-state', async () => getDynamicWallpaperState())
+  ipcMain.handle('dynamic-wallpaper:save-config', async (_event, value: unknown) => {
+    return saveDynamicWallpaperConfig(value)
   })
-  ipcMain.handle('lively:generate', async () => generateLivelyWallpaper())
-  ipcMain.handle('lively:install', async () => installLivelyWallpaper())
-  ipcMain.handle('lively:apply', async () => applyLivelyWallpaper())
-  ipcMain.handle('lively:restore-static', async () => restoreStaticWallpaper())
-  ipcMain.handle('lively:preview', async () => openLivelyPreview())
-  ipcMain.handle('lively:open-folder', async () => openLivelyPackageFolder())
+  ipcMain.handle('dynamic-wallpaper:apply', async () => applyDynamicWallpaper())
+  ipcMain.handle('dynamic-wallpaper:stop', async () => stopDynamicWallpaper())
+  ipcMain.handle('dynamic-wallpaper:restore-static', async () => restoreStaticWallpaper())
+  ipcMain.handle('dynamic-wallpaper:preview', async () => openDynamicWallpaperPreview())
+  ipcMain.handle('dynamic-wallpaper:open-export', async () =>
+    openDynamicWallpaperExportFolder()
+  )
 
   ipcMain.handle(
     'settings:set-performance-mode',
@@ -2480,6 +2495,8 @@ async function bootstrap(): Promise<void> {
   refreshTray()
   scheduleAllAutoPlay()
   await saveConfig(config)
+  // 上次处于启用状态时恢复内置壁纸宿主；失败只记录日志，不阻塞桌宠启动
+  void resumeDynamicWallpaper()
 }
 
 const testUserData = process.env.PET_TEST_USER_DATA
@@ -2501,6 +2518,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     quitting = true
     clearAllAutoPlayTimers()
+    void shutdownDynamicWallpaper()
   })
 
   app.on('window-all-closed', () => {

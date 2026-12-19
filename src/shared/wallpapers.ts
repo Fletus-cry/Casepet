@@ -1,4 +1,4 @@
-// 壁纸目录、动态时间表与 Lively 集成共用的纯数据模型。
+// 壁纸目录、动态时间表与内部壁纸宿主共用的纯数据模型。
 // 本文件不能依赖 Electron 或 Node，渲染进程、主进程与单测都会引用。
 
 export type WallpaperScene = 'wave' | 'garden' | 'standalone'
@@ -288,46 +288,46 @@ export function minutesInTimezone(now: Date, timezone: string): number {
   return Math.floor(secondsInTimezone(now, timezone) / 60)
 }
 
-export interface LivelySettings {
+export interface DynamicWallpaperSettings {
   version: 1
   dynamic: DynamicWallpaperConfig
   // 恢复静态壁纸时使用；null 表示回退到默认壁纸
   lastStaticWallpaperId: string | null
   lastAppliedAt: number | null
-  installedAt: number | null
 }
 
-export function createDefaultLivelySettings(): LivelySettings {
+export function createDefaultDynamicWallpaperSettings(): DynamicWallpaperSettings {
   return {
     version: 1,
     dynamic: createDefaultDynamicWallpaper(),
     lastStaticWallpaperId: null,
-    lastAppliedAt: null,
-    installedAt: null
+    lastAppliedAt: null
   }
 }
 
-export interface LivelyStatus {
+export interface WallpaperHostStatus {
+  // 当前系统是否支持内置桌面壁纸宿主（目前仅 Windows）
   supported: boolean
-  libraryDir: string | null
-  executablePath: string | null
-  packageDir: string
-  templateDir: string | null
-  installed: boolean
-  installedAt: number | null
+  // 壁纸窗口是否在运行
+  running: boolean
+  // 是否成功挂接到 WorkerW / Progman
+  attached: boolean
+  hostClass: string
+  hwnd: string | null
   lastAppliedAt: number | null
   lastStaticWallpaperId: string | null
 }
 
-export interface LivelyState {
+export interface DynamicWallpaperState {
   config: DynamicWallpaperConfig
-  status: LivelyStatus
+  status: WallpaperHostStatus
 }
 
-export interface LivelyActionResult {
+export interface DynamicWallpaperActionResult {
   ok: boolean
-  state?: LivelyState
-  packageDir?: string
+  state?: DynamicWallpaperState
+  // 可选导出 Lively 包时返回的目录
+  exportDir?: string
   error?: string
   hint?: string
 }

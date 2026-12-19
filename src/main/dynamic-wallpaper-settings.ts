@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
 import {
-  createDefaultLivelySettings,
+  createDefaultDynamicWallpaperSettings,
   findWallpaper,
   normalizeDynamicWallpaper,
-  type LivelySettings
+  type DynamicWallpaperSettings
 } from '../shared/wallpapers'
 
 function normalizeTimestamp(value: unknown): number | null {
@@ -13,10 +13,12 @@ function normalizeTimestamp(value: unknown): number | null {
     : null
 }
 
-export function normalizeLivelySettings(value: unknown): LivelySettings {
-  const defaults = createDefaultLivelySettings()
+export function normalizeDynamicWallpaperSettings(
+  value: unknown
+): DynamicWallpaperSettings {
+  const defaults = createDefaultDynamicWallpaperSettings()
   if (!value || typeof value !== 'object') return defaults
-  const source = value as Partial<LivelySettings>
+  const source = value as Partial<DynamicWallpaperSettings>
   const lastStaticWallpaperId =
     typeof source.lastStaticWallpaperId === 'string' &&
     findWallpaper(source.lastStaticWallpaperId)
@@ -26,25 +28,26 @@ export function normalizeLivelySettings(value: unknown): LivelySettings {
     version: 1,
     dynamic: normalizeDynamicWallpaper(source.dynamic),
     lastStaticWallpaperId,
-    lastAppliedAt: normalizeTimestamp(source.lastAppliedAt),
-    installedAt: normalizeTimestamp(source.installedAt)
+    lastAppliedAt: normalizeTimestamp(source.lastAppliedAt)
   }
 }
 
-export async function readLivelySettings(filePath: string): Promise<LivelySettings> {
+export async function readDynamicWallpaperSettings(
+  filePath: string
+): Promise<DynamicWallpaperSettings> {
   try {
     const raw = await fs.readFile(filePath, 'utf8')
-    return normalizeLivelySettings(JSON.parse(raw.replace(/^\uFEFF/, '')))
+    return normalizeDynamicWallpaperSettings(JSON.parse(raw.replace(/^\uFEFF/, '')))
   } catch {
-    return createDefaultLivelySettings()
+    return createDefaultDynamicWallpaperSettings()
   }
 }
 
-export async function writeLivelySettings(
+export async function writeDynamicWallpaperSettings(
   filePath: string,
-  settings: LivelySettings
-): Promise<LivelySettings> {
-  const normalized = normalizeLivelySettings(settings)
+  settings: DynamicWallpaperSettings
+): Promise<DynamicWallpaperSettings> {
+  const normalized = normalizeDynamicWallpaperSettings(settings)
   await fs.mkdir(dirname(filePath), { recursive: true })
   const tmp = `${filePath}.tmp`
   await fs.writeFile(tmp, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8')
