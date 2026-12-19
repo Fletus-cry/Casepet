@@ -1,18 +1,21 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import type { WallpaperGroupPreset, WallpaperRegistry } from '../shared/wallpapers'
 import {
-  BUILTIN_WALLPAPER_REGISTRY,
-  createWallpaperRegistry,
-  mergeWallpaperRegistries,
-  type WallpaperGroupPreset,
-  type WallpaperRegistry
-} from '../shared/wallpapers'
+  listPackDirs,
+  scanWallpaperManifestDirs,
+  watchWallpaperDirectories,
+  type LoadedWallpaperRegistry,
+  type WallpaperLibraryWatcher
+} from './wallpaper-library'
 
 const execFileAsync = promisify(execFile)
+
+export type { LoadedWallpaperRegistry } from './wallpaper-library'
 
 export interface WallpaperInfo {
   id: string
@@ -28,12 +31,8 @@ export interface WallpaperInfo {
 export const WALLPAPER_GALLERY_URL =
   'https://uttu.merui.net/gallery/scrapbook/?type=backgrounds'
 
-export interface LoadedWallpaperRegistry {
-  registry: WallpaperRegistry
-  paths: Map<string, string>
-}
-
 let cache: LoadedWallpaperRegistry | null = null
+let libraryWatcher: WallpaperLibraryWatcher | null = null
 
 export function wallpaperDir(): string {
   const candidates = [
@@ -52,42 +51,10 @@ export function userWallpaperDir(): string {
   return join(app.getPath('userData'), 'wallpapers')
 }
 
-function packDirs(root: string): string[] {
-  const packs = join(root, 'packs')
-  if (!existsSync(packs)) return []
-  try {
-    return readdirSync(packs, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => join(packs, entry.name))
-      .filter((dir) => existsSync(join(dir, 'manifest.json')))
-  } catch {
-    return []
-  }
-}
-
-function readManifestDir(dir: string): LoadedWallpaperRegistry | null {
-  const manifestPath = join(dir, 'manifest.json')
-  if (!existsSync(manifestPath)) return null
-  try {
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown
-    const registry = createWallpaperRegistry([{ manifest }])
-    if (!registry.images.length) return null
-    const paths = new Map<string, string>()
-    for (const image of registry.images) {
-      const file = join(dir, image.file)
-      if (existsSync(file)) paths.set(image.id, file)
-    }
-    return { registry, paths }
-  } catch (error) {
-    console.warn('[wallpaper] 读取壁纸包失败', manifestPath, error)
-    return null
-  }
-}
-
 function manifestDirs(): string[] {
   const builtin = wallpaperDir()
   const user = userWallpaperDir()
-  return [builtin, ...packDirs(builtin), user, ...packDirs(user)]
+  return [builtin, ...listPackDirs(builtin), user, ...listPackDirs(user)]
 }
 
 /**
@@ -96,28 +63,41 @@ function manifestDirs(): string[] {
  */
 export function loadWallpaperRegistry(force = false): LoadedWallpaperRegistry {
   if (cache && !force) return cache
-  const parts = manifestDirs()
-    .map((dir) => readManifestDir(dir))
-    .filter((part): part is LoadedWallpaperRegistry => part !== null)
-
-  if (!parts.length) {
-    const paths = new Map<string, string>()
-    for (const image of BUILTIN_WALLPAPER_REGISTRY.images) {
-      paths.set(image.id, join(wallpaperDir(), image.file))
-    }
-    cache = { registry: BUILTIN_WALLPAPER_REGISTRY, paths }
-    return cache
+  cache = scanWallpaperManifestDirs(manifestDirs(), wallpaperDir())
+  for (const issue of cache.registry.issues) {
+    console.warn('[wallpaper] manifest 校验提示', issue.message)
   }
-
-  const registry = mergeWallpaperRegistries(parts.map((part) => part.registry))
-  const paths = new Map<string, string>()
-  for (const part of parts) {
-    for (const [id, file] of part.paths) {
-      if (!paths.has(id)) paths.set(id, file)
-    }
-  }
-  cache = { registry, paths }
   return cache
+}
+
+/** 强制重新扫描壁纸目录（面板打开 / 手动刷新 / 文件监听触发时调用）。 */
+export function reloadWallpaperLibrary(): LoadedWallpaperRegistry {
+  const loaded = loadWallpaperRegistry(true)
+  libraryWatcher?.refresh()
+  return loaded
+}
+
+/** 需要监听的用户目录：根目录、packs 目录以及每个已存在的 pack。 */
+export function wallpaperWatchDirs(): string[] {
+  const user = userWallpaperDir()
+  return [user, join(user, 'packs'), ...listPackDirs(user)]
+}
+
+/** 监听 userData/wallpapers，变化后重新扫描并通知调用方。 */
+export function startWallpaperLibraryWatch(onChange: () => void): void {
+  if (libraryWatcher) return
+  // 目录不存在时先创建，否则用户首次往里投放资源包时无人监听。
+  try {
+    mkdirSync(userWallpaperDir(), { recursive: true })
+  } catch (error) {
+    console.warn('[wallpaper] 创建用户壁纸目录失败', error)
+  }
+  libraryWatcher = watchWallpaperDirectories(wallpaperWatchDirs, onChange)
+}
+
+export function stopWallpaperLibraryWatch(): void {
+  libraryWatcher?.close()
+  libraryWatcher = null
 }
 
 export function wallpaperRegistry(): WallpaperRegistry {

@@ -8,13 +8,15 @@ import type {
   PerformanceMode,
   Rect,
   ThemeConfig,
-  WallpaperInfo
+  WallpaperInfo,
+  WallpaperLibrarySnapshot
 } from '../../shared/types'
 import {
   BUILTIN_WALLPAPER_REGISTRY,
   MAX_WALLPAPER_SLOTS,
   TIMEZONE_OPTIONS,
   createDefaultDynamicWallpaper,
+  duplicateSlotTimes,
   formatClockTime,
   minutesInTimezone,
   parseClockTime,
@@ -120,6 +122,8 @@ const themeCloseBtn = document.querySelector<HTMLButtonElement>('#theme-close')!
 const themeResetBtn = document.querySelector<HTMLButtonElement>('#theme-reset')!
 const themeDoneBtn = document.querySelector<HTMLButtonElement>('#theme-done')!
 const themeWallpapersEl = document.querySelector<HTMLDivElement>('#theme-wallpapers')!
+const themeWallpaperRefreshBtn =
+  document.querySelector<HTMLButtonElement>('#theme-wallpaper-refresh')!
 const themeWallpaperMoreBtn =
   document.querySelector<HTMLButtonElement>('#theme-wallpaper-more')!
 const themeWallpaperStatusEl =
@@ -1156,6 +1160,8 @@ let wallpaperRegistry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
 let currentDynamicState: DynamicWallpaperState | null = null
 let dynamicBusy = false
 let dynamicSlotsSignature = ''
+// 时间输入框草稿值中的重复时间；非空时禁用“应用”。
+let dynamicSlotDuplicates: string[] = []
 let dynamicClockTimer: number | null = null
 let previewSlotId = ''
 let previewImageSrc = ''
@@ -1273,23 +1279,49 @@ function renderWallpapers(items: WallpaperInfo[]): void {
   }
 }
 
-async function refreshWallpaperList(): Promise<void> {
+function setThemeWallpaperStatus(message: string, isError = false): void {
+  themeWallpaperStatusEl.textContent = message
+  themeWallpaperStatusEl.classList.toggle('error', isError)
+}
+
+/** 应用主进程返回的壁纸库快照（面板打开、手动刷新、文件监听推送共用）。 */
+function applyWallpaperSnapshot(snapshot: WallpaperLibrarySnapshot): void {
+  const previousNames = new Map(wallpaperItems.map((item) => [item.id, item.name]))
+  wallpaperItems = snapshot.list
+  wallpaperRegistry = snapshot.registry
+  renderWallpapers(wallpaperItems)
+  updateDynamicEntry()
+  if (currentDynamicState) {
+    // 壁纸库变化后图片下拉选项也要重建，不能只比较配置签名。
+    dynamicSlotsSignature = ''
+    renderDynamicSlots(currentDynamicState.config)
+    renderGroupPresets()
+    renderStandaloneOptions(currentDynamicState.config.standaloneMode)
+    updateDynamicPreview(currentDynamicState.config)
+    renderTimeAxis(currentDynamicState.config)
+  }
+  const issues = snapshot.registry.issues.map((issue) => issue.message)
+  if (issues.length) {
+    setThemeWallpaperStatus(issues.join(' '), true)
+  }
+  if (snapshot.missing.length) {
+    const names = snapshot.missing.map((id) => previousNames.get(id) ?? id)
+    const message = `已应用的壁纸已被删除：${names.join(
+      '、'
+    )}；当前配置已回退，请重新选择壁纸。`
+    setThemeWallpaperStatus(message, true)
+    setDynamicStatus(message, true)
+  }
+}
+
+async function refreshWallpaperList(notice = ''): Promise<void> {
   try {
-    const [items, registry] = await Promise.all([
-      window.petAPI.listWallpapers(),
-      window.petAPI.getWallpaperRegistry()
-    ])
-    wallpaperItems = items
-    wallpaperRegistry = registry
-    renderWallpapers(wallpaperItems)
-    updateDynamicEntry()
-    if (currentDynamicState) {
-      renderDynamicSlots(currentDynamicState.config)
-      renderGroupPresets()
-      updateDynamicPreview(currentDynamicState.config)
+    applyWallpaperSnapshot(await window.petAPI.reloadWallpaperLibrary())
+    if (notice && !wallpaperRegistry.issues.length) {
+      setThemeWallpaperStatus(notice)
     }
   } catch (error) {
-    themeWallpaperStatusEl.textContent = `壁纸列表读取失败：${errorText(error)}`
+    setThemeWallpaperStatus(`壁纸列表读取失败：${errorText(error)}`, true)
   }
 }
 
@@ -1383,17 +1415,28 @@ function renderGroupPresets(): void {
   const previous = dynamicGroupEl.value
   dynamicGroupEl.innerHTML = ''
   for (const group of wallpaperRegistry.groups) {
+    if (group.mode === 'static') {
+      // 静态组的每个 slot 都是一张独立壁纸：逐张列出，而不是只取第一张。
+      for (const slot of group.slots) {
+        const option = document.createElement('option')
+        option.value = `static:${slot.image}`
+        option.textContent =
+          group.slots.length === 1
+            ? `${group.name} · 静态`
+            : `${group.name} · ${slot.label}`
+        dynamicGroupEl.appendChild(option)
+      }
+      continue
+    }
     const option = document.createElement('option')
-    option.value = group.id
-    option.textContent = `${group.name} · ${
-      group.mode === 'static' ? '静态 1 张' : `${group.slots.length} 个时段`
-    }`
+    option.value = `group:${group.id}`
+    option.textContent = `${group.name} · ${group.slots.length} 个时段`
     dynamicGroupEl.appendChild(option)
   }
-  if (previous && wallpaperRegistry.groups.some((group) => group.id === previous)) {
+  if (previous && [...dynamicGroupEl.options].some((option) => option.value === previous)) {
     dynamicGroupEl.value = previous
   }
-  dynamicGroupApplyBtn.disabled = wallpaperRegistry.groups.length === 0
+  dynamicGroupApplyBtn.disabled = dynamicGroupEl.options.length === 0
 }
 
 function renderTimeAxis(config: DynamicWallpaperConfig): void {
@@ -1441,6 +1484,17 @@ function renderDynamicSlots(config: DynamicWallpaperConfig): void {
   if (signature === dynamicSlotsSignature) return
   dynamicSlotsSignature = signature
   dynamicSlotsEl.innerHTML = ''
+  const duplicates = duplicateSlotTimes(config.slots)
+  dynamicSlotDuplicates = duplicates
+  if (duplicates.length) {
+    const warning = document.createElement('p')
+    warning.id = 'dynamic-slot-warning'
+    warning.className = 'dynamic-slots-warning'
+    warning.textContent = `检测到重复时间：${duplicates.join(
+      '、'
+    )}；旧配置按靠后的时段生效，请修改后再保存/应用。`
+    dynamicSlotsEl.appendChild(warning)
+  }
   for (const slot of config.slots) {
     const row = document.createElement('div')
     row.className = 'dynamic-slot-row'
@@ -1492,10 +1546,74 @@ function renderDynamicSlots(config: DynamicWallpaperConfig): void {
     remove.dataset.action = 'remove'
     remove.disabled = config.slots.length <= 1
 
-    row.append(label, time, image, remove)
+    const duplicated = duplicates.includes(slot.time)
+    if (duplicated) time.classList.add('invalid')
+
+    const error = document.createElement('span')
+    error.className = 'dynamic-slot-error'
+    error.textContent = '该时间已存在'
+    error.hidden = !duplicated
+
+    row.append(label, time, image, remove, error)
     dynamicSlotsEl.appendChild(row)
   }
   dynamicSlotAddBtn.disabled = config.slots.length >= MAX_WALLPAPER_SLOTS
+  syncDynamicActionAvailability()
+}
+
+function syncDynamicActionAvailability(): void {
+  dynamicApplyBtn.disabled = dynamicBusy || dynamicSlotDuplicates.length > 0
+}
+
+/**
+ * 读取时间输入框的“草稿值”，标出重复时间并更新应用按钮。
+ * 返回的 slots 仅在无重复时才允许持久化。
+ */
+function validateDynamicSlotTimes(): WallpaperSlot[] {
+  const state = currentDynamicState
+  if (!state) return []
+  const inputs = [
+    ...dynamicSlotsEl.querySelectorAll<HTMLInputElement>('.dynamic-slot-time')
+  ]
+  const values = new Map<string, string>()
+  for (const input of inputs) {
+    if (input.dataset.slotId) values.set(input.dataset.slotId, input.value)
+  }
+  const slots = state.config.slots.map((slot) =>
+    values.has(slot.id) ? { ...slot, time: values.get(slot.id) ?? slot.time } : slot
+  )
+  // 空时间不参与重复判断，由调用方提示用户选择时间。
+  const filled = slots.filter((slot) => slot.time)
+  const duplicates = duplicateSlotTimes(filled)
+  dynamicSlotDuplicates = duplicates
+  for (const input of inputs) {
+    const invalid = Boolean(input.value) && duplicates.includes(input.value)
+    input.classList.toggle('invalid', invalid)
+    const row = input.closest('.dynamic-slot-row')
+    const error = row?.querySelector<HTMLElement>('.dynamic-slot-error')
+    if (error) {
+      error.hidden = !invalid
+      error.textContent = '该时间已存在'
+    }
+  }
+  updateSlotWarning(duplicates)
+  syncDynamicActionAvailability()
+  return duplicates.length ? [] : slots
+}
+
+function updateSlotWarning(duplicates: readonly string[]): void {
+  let warning = document.querySelector<HTMLParagraphElement>('#dynamic-slot-warning')
+  if (!duplicates.length) {
+    warning?.remove()
+    return
+  }
+  if (!warning) {
+    warning = document.createElement('p')
+    warning.id = 'dynamic-slot-warning'
+    warning.className = 'dynamic-slots-warning'
+    dynamicSlotsEl.prepend(warning)
+  }
+  warning.textContent = `该时间已存在：${duplicates.join('、')}；请修改为唯一时间后再保存/应用。`
 }
 
 function updateDynamicPreview(config: DynamicWallpaperConfig): void {
@@ -1519,10 +1637,16 @@ function updateDynamicPreview(config: DynamicWallpaperConfig): void {
 }
 
 function nextSlotTime(slots: readonly WallpaperSlot[]): string {
+  const used = new Set(slots.map((slot) => slot.time))
   const latest = slots.reduce(
     (max, slot) => Math.max(max, parseClockTime(slot.time) ?? 0),
     -120
   )
+  // 从最晚时段 +2 小时开始找空位，避免新增时直接撞上已有时间。
+  for (let step = 0; step < 48; step += 1) {
+    const candidate = formatClockTime(latest + 120 + step * 30)
+    if (!used.has(candidate)) return candidate
+  }
   return formatClockTime(latest + 120)
 }
 
@@ -1564,7 +1688,19 @@ async function removeDynamicSlot(slotId: string): Promise<void> {
 async function loadSelectedGroup(): Promise<void> {
   const state = currentDynamicState
   if (!state) return
-  const group = wallpaperRegistry.groups.find((item) => item.id === dynamicGroupEl.value)
+  const value = dynamicGroupEl.value
+  if (value.startsWith('static:')) {
+    // 静态组的一个 slot = 一张全天壁纸，直接切换独立图静态模式。
+    const imageId = value.slice('static:'.length)
+    if (!wallpaperImage(imageId)) {
+      setDynamicStatus('该静态壁纸已被删除，请刷新壁纸库后重试。', true)
+      return
+    }
+    await persistDynamicConfig({ ...state.config, standaloneMode: imageId })
+    return
+  }
+  const groupId = value.startsWith('group:') ? value.slice('group:'.length) : value
+  const group = wallpaperRegistry.groups.find((item) => item.id === groupId)
   if (!group) return
   await persistDynamicConfig({
     ...state.config,
@@ -1597,6 +1733,17 @@ async function refreshDynamicState(): Promise<void> {
 }
 
 async function persistDynamicConfig(next: DynamicWallpaperConfig): Promise<void> {
+  const duplicates = duplicateSlotTimes(next.slots)
+  if (duplicates.length) {
+    dynamicSlotDuplicates = duplicates
+    updateSlotWarning(duplicates)
+    syncDynamicActionAvailability()
+    setDynamicStatus(
+      `该时间已存在：${duplicates.join('、')}；请修改为唯一时间后再保存/应用。`,
+      true
+    )
+    return
+  }
   const fallback = currentDynamicState?.config
   try {
     applyDynamicState(await window.petAPI.saveDynamicWallpaperConfig(next))
@@ -1609,10 +1756,10 @@ async function persistDynamicConfig(next: DynamicWallpaperConfig): Promise<void>
 function setDynamicBusy(value: boolean): void {
   dynamicBusy = value
   dynamicEnabledEl.disabled = value
-  dynamicApplyBtn.disabled = value
   dynamicPreviewBtn.disabled = value
   dynamicRestoreBtn.disabled = value
   dynamicFolderBtn.disabled = value
+  syncDynamicActionAvailability()
 }
 
 async function runDynamicAction(
@@ -2824,6 +2971,14 @@ window.petAPI.onModelsUpdated((list) => {
   }
 })
 
+// 主进程 fs.watch 检测到壁纸包变化后主动推送快照，无需重启 Casepet。
+window.petAPI.onWallpaperLibraryChanged((snapshot) => {
+  applyWallpaperSnapshot(snapshot)
+  if (!snapshot.missing.length && !snapshot.registry.issues.length) {
+    setThemeWallpaperStatus('检测到壁纸库变化，已自动刷新。')
+  }
+})
+
 window.petAPI.onUnload(() => {
   modelLoadToken += 1
   actionToken += 1
@@ -2984,6 +3139,13 @@ themeAccentEl.addEventListener('input', previewThemeFromControls)
 themeOpacityEl.addEventListener('input', previewThemeFromControls)
 themeCloseBtn.addEventListener('click', closeThemeDialog)
 themeDoneBtn.addEventListener('click', closeThemeDialog)
+themeWallpaperRefreshBtn.addEventListener('click', () => {
+  themeWallpaperRefreshBtn.disabled = true
+  setThemeWallpaperStatus('正在重新扫描内置、用户与 packs 壁纸包…')
+  void refreshWallpaperList('壁纸库已刷新').finally(() => {
+    themeWallpaperRefreshBtn.disabled = false
+  })
+})
 themeWallpaperMoreBtn.addEventListener('click', () => {
   void window.petAPI.openWallpaperGallery()
 })
@@ -3002,15 +3164,29 @@ dynamicSettingsToggle.addEventListener('click', () => {
   const hidden = dynamicSettingsBody.classList.toggle('hidden')
   dynamicSettingsToggle.textContent = hidden ? '时间表与选项 ▾' : '时间表与选项 ▴'
 })
+dynamicSlotsEl.addEventListener('input', (event) => {
+  const target = event.target as HTMLInputElement | null
+  if (target?.dataset.field === 'time') validateDynamicSlotTimes()
+})
 dynamicSlotsEl.addEventListener('change', (event) => {
   const target = event.target as HTMLInputElement | HTMLSelectElement | null
   if (!currentDynamicState || !target?.dataset.slotId) return
   const slotId = target.dataset.slotId
   const field = target.dataset.field
   if (field !== 'label' && field !== 'time' && field !== 'image') return
+  if (field === 'time') {
+    // 先按输入框草稿值校验重复时间；有重复时保留用户输入但不保存。
+    const slots = validateDynamicSlotTimes()
+    if (!slots.length) return
+    if (slots.some((slot) => !slot.time)) {
+      setDynamicStatus('请为每个时段选择有效时间。', true)
+      return
+    }
+    void persistDynamicConfig({ ...currentDynamicState.config, slots })
+    return
+  }
   const slots = currentDynamicState.config.slots.map((slot) => {
     if (slot.id !== slotId) return slot
-    if (field === 'time') return { ...slot, time: target.value }
     if (field === 'image') return { ...slot, image: target.value }
     return { ...slot, label: target.value.slice(0, 24) }
   })
@@ -3051,6 +3227,16 @@ dynamicStandaloneEl.addEventListener('change', () => {
 })
 dynamicEnabledEl.addEventListener('change', () => {
   if (dynamicEnabledEl.checked) {
+    if (dynamicSlotDuplicates.length) {
+      dynamicEnabledEl.checked = false
+      setDynamicStatus(
+        `该时间已存在：${dynamicSlotDuplicates.join(
+          '、'
+        )}；请修改为唯一时间后再启用/应用。`,
+        true
+      )
+      return
+    }
     void runDynamicAction(
       () => window.petAPI.applyDynamicWallpaper(),
       '正在启用内置动态壁纸…'

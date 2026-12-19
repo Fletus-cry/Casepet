@@ -26,7 +26,8 @@ import type {
   ThemeConfig,
   ThemePatch,
   WallpaperApplyResult,
-  WallpaperInfo
+  WallpaperInfo,
+  WallpaperLibrarySnapshot
 } from '../shared/types'
 
 function subscribe<T>(channel: string, callback: (data: T) => void): () => void {
@@ -95,6 +96,12 @@ const api = {
     ipcRenderer.invoke('wallpaper:list') as Promise<WallpaperInfo[]>,
   getWallpaperRegistry: (): Promise<WallpaperRegistry> =>
     ipcRenderer.invoke('wallpaper:registry') as Promise<WallpaperRegistry>,
+  reloadWallpaperLibrary: (): Promise<WallpaperLibrarySnapshot> =>
+    ipcRenderer.invoke('wallpaper:reload') as Promise<WallpaperLibrarySnapshot>,
+  onWallpaperLibraryChanged: (
+    callback: (snapshot: WallpaperLibrarySnapshot) => void
+  ): (() => void) =>
+    subscribe<WallpaperLibrarySnapshot>('wallpaper:library-changed', callback),
   applyWallpaper: (id: string): Promise<WallpaperApplyResult> =>
     ipcRenderer.invoke('wallpaper:apply', id) as Promise<WallpaperApplyResult>,
   openWallpaperGallery: (): Promise<void> =>

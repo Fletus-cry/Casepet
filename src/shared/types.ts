@@ -203,6 +203,14 @@ export interface WallpaperApplyResult {
   error?: string
 }
 
+// 壁纸库热加载快照：静态壁纸列表 + 组预设/时段图选项 + 缺失图片提示。
+export interface WallpaperLibrarySnapshot {
+  list: WallpaperInfo[]
+  registry: WallpaperRegistry
+  // 当前动态壁纸配置里引用、但新壁纸库已删除的图片 id
+  missing: string[]
+}
+
 export interface InitState {
   config: PetViewConfig
   models: ModelInfo[]
@@ -261,6 +269,10 @@ export interface PetAPI {
   selectModel(id: string): Promise<void>
   listWallpapers(): Promise<WallpaperInfo[]>
   getWallpaperRegistry(): Promise<WallpaperRegistry>
+  reloadWallpaperLibrary(): Promise<WallpaperLibrarySnapshot>
+  onWallpaperLibraryChanged(
+    callback: (snapshot: WallpaperLibrarySnapshot) => void
+  ): () => void
   applyWallpaper(id: string): Promise<WallpaperApplyResult>
   openWallpaperGallery(): Promise<void>
   getDynamicWallpaperState(): Promise<DynamicWallpaperState>

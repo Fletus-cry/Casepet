@@ -330,3 +330,31 @@ export async function shutdownDynamicWallpaper(): Promise<void> {
   // 只销毁壁纸窗口，不改系统壁纸：桌面会回到用户原来的静态壁纸。
   stopWallpaperHost()
 }
+
+export interface WallpaperLibraryState {
+  // 当前配置里引用了、但新壁纸库中已不存在的图片 id。
+  missing: string[]
+}
+
+/**
+ * 壁纸库变化后调用：找出已应用但被删除的图片，并让运行中的宿主重新载入配置。
+ * 缺失图片只报告，不修改用户配置；渲染层会提示用户重新选择。
+ */
+export async function refreshDynamicWallpaperAfterLibraryChange(): Promise<WallpaperLibraryState> {
+  const settings = await loadSettings()
+  const registry = loadWallpaperRegistry().registry
+  const referenced = new Set<string>()
+  for (const slot of settings.dynamic.slots) referenced.add(slot.image)
+  if (settings.dynamic.standaloneMode !== 'off') {
+    referenced.add(settings.dynamic.standaloneMode)
+  }
+  const missing = [...referenced].filter((id) => !findWallpaper(id, registry))
+  if (currentWallpaperHostInfo().running) {
+    try {
+      await updateWallpaperHost(settings.dynamic)
+    } catch (error) {
+      console.warn('[dynamic-wallpaper] 壁纸库变化后刷新宿主失败', error)
+    }
+  }
+  return { missing }
+}

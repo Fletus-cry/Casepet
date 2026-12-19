@@ -41,9 +41,22 @@ export interface WallpaperGroupPreset {
   slots: WallpaperSlot[]
 }
 
+export type WallpaperManifestIssueCode = 'duplicate-time' | 'too-many-slots'
+
+// 解析 manifest 时发现的、需要让用户知道的问题（被拒绝/被截断的组）。
+export interface WallpaperManifestIssue {
+  code: WallpaperManifestIssueCode
+  groupId: string
+  groupName: string
+  message: string
+  // 仅 duplicate-time 使用：重复的 HH:MM，升序去重
+  duplicates?: string[]
+}
+
 export interface WallpaperRegistry {
   images: WallpaperImage[]
   groups: WallpaperGroupPreset[]
+  issues: WallpaperManifestIssue[]
 }
 
 export interface WallpaperManifestInput {
@@ -104,7 +117,10 @@ function readGroups(manifest: unknown): unknown[] {
 }
 
 /**
- * 解析一个或多个 manifest。非法组 / 时段会被跳过，重复 id 以先出现的为准。
+ * 解析一个或多个 manifest。
+ * - time 组：slot.time 必填且同一组内不能重复，重复时拒绝整组并记录 issue；
+ * - static 组：1..MAX_WALLPAPER_SLOTS 个 slot，每个 slot 都是独立静态壁纸，time 可省略；
+ * - 非法 slot / 文件路径 / 重复图片 id 会被跳过；重复 group / image id 以先出现的为准。
  * 纯函数，便于单测直接喂 JSON。
  */
 export function createWallpaperRegistry(
@@ -112,6 +128,7 @@ export function createWallpaperRegistry(
 ): WallpaperRegistry {
   const images: WallpaperImage[] = []
   const groups: WallpaperGroupPreset[] = []
+  const issues: WallpaperManifestIssue[] = []
   const usedImageIds = new Set<string>()
   const usedGroupIds = new Set<string>()
 
@@ -130,13 +147,23 @@ export function createWallpaperRegistry(
       const groupName = readText(group.name) || groupId
       const mode: WallpaperGroupMode = group.mode === 'static' ? 'static' : 'time'
       const category = readText(group.category) || groupName
-      const rawSlots = Array.isArray(group.slots) ? group.slots : []
-      if (!rawSlots.length) continue
-      // static 组必须且只能有一张图，全天显示。
-      if (mode === 'static' && rawSlots.length !== 1) continue
+      const declaredSlots = Array.isArray(group.slots) ? group.slots : []
+      if (!declaredSlots.length) continue
+      // 32 上限只防止异常配置拖垮渲染：超出的部分截断并提示，不影响前面的 slot。
+      const rawSlots = declaredSlots.slice(0, MAX_WALLPAPER_SLOTS)
+      if (declaredSlots.length > MAX_WALLPAPER_SLOTS) {
+        issues.push({
+          code: 'too-many-slots',
+          groupId,
+          groupName,
+          message: `壁纸组「${groupName}」超过 ${MAX_WALLPAPER_SLOTS} 个 slot，已只保留前 ${MAX_WALLPAPER_SLOTS} 个。`
+        })
+      }
 
       const presetSlots: WallpaperSlot[] = []
       const groupImages: WallpaperImage[] = []
+      // 若整组随后被拒绝，需要释放本组占用的 image id，避免影响后续 manifest。
+      const addedImageIds: string[] = []
 
       for (const [index, rawSlot] of rawSlots.entries()) {
         if (!rawSlot || typeof rawSlot !== 'object') continue
@@ -149,19 +176,27 @@ export function createWallpaperRegistry(
         }
         const file = safeRelativeFile(slot.file)
         if (!file) continue
-        const fallbackTime = mode === 'static' ? '00:00' : ''
-        const rawTime = readText(slot.time) || fallbackTime
-        const minutes = parseClockTime(rawTime)
+        // 静态组的 time 可省略也可忽略：每个 slot 都是全天显示的独立静态壁纸。
+        const minutes =
+          mode === 'static' ? 0 : parseClockTime(readText(slot.time))
         if (minutes == null) continue
         const imageId = sanitizeId(slot.id, `${groupId}-${index + 1}`)
         if (usedImageIds.has(imageId)) continue
-        const label =
-          readText(slot.label).slice(0, 24) || (mode === 'static' ? '全天' : `时段 ${index + 1}`)
+        const defaultLabel =
+          mode === 'static'
+            ? rawSlots.length === 1
+              ? '全天'
+              : `图片 ${index + 1}`
+            : `时段 ${index + 1}`
+        const label = readText(slot.label).slice(0, 24) || defaultLabel
+        const singleStatic = mode === 'static' && rawSlots.length === 1
+        // 静态壁纸按「组名 · slot 名」展示；旧的单 slot 静态组保留原组名。
         const name =
           readText(slot.name).slice(0, 48) ||
-          (mode === 'static' ? groupName : `${groupName} · ${label}`)
+          (singleStatic ? groupName : `${groupName} · ${label}`)
 
         usedImageIds.add(imageId)
+        addedImageIds.push(imageId)
         groupImages.push({
           id: imageId,
           name,
@@ -181,13 +216,44 @@ export function createWallpaperRegistry(
       }
 
       if (!presetSlots.length) continue
+
+      if (mode === 'time') {
+        // 同一组内重复时间会让“后者覆盖”变得不可预期，直接拒绝整组。
+        const duplicates = duplicateSlotTimes(presetSlots)
+        if (duplicates.length) {
+          for (const imageId of addedImageIds) usedImageIds.delete(imageId)
+          issues.push({
+            code: 'duplicate-time',
+            groupId,
+            groupName,
+            duplicates,
+            message: `壁纸组「${groupName}」存在重复时间：${duplicates.join(
+              '、'
+            )}，已拒绝该组；请修改 manifest 后重试。`
+          })
+          continue
+        }
+      }
+
       usedGroupIds.add(groupId)
       images.push(...groupImages)
       groups.push({ id: groupId, name: groupName, mode, slots: presetSlots })
     }
   }
 
-  return { images, groups }
+  return { images, groups, issues }
+}
+
+/** 返回时段列表中重复的 HH:MM（升序去重），供 manifest 校验与界面提示共用。 */
+export function duplicateSlotTimes(slots: readonly WallpaperSlot[]): string[] {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const slot of slots) {
+    const time = formatClockTime(parseClockTime(slot.time) ?? 0)
+    if (seen.has(time)) duplicates.add(time)
+    seen.add(time)
+  }
+  return [...duplicates].sort()
 }
 
 /** 多个来源合并：内置 → 扩展包 → 用户包，先出现的 id 优先。 */
@@ -196,9 +262,11 @@ export function mergeWallpaperRegistries(
 ): WallpaperRegistry {
   const images: WallpaperImage[] = []
   const groups: WallpaperGroupPreset[] = []
+  const issues: WallpaperManifestIssue[] = []
   const imageIds = new Set<string>()
   const groupIds = new Set<string>()
   for (const registry of registries) {
+    issues.push(...registry.issues.map((issue) => ({ ...issue })))
     for (const image of registry.images) {
       if (imageIds.has(image.id)) continue
       imageIds.add(image.id)
@@ -210,7 +278,7 @@ export function mergeWallpaperRegistries(
       groups.push({ ...group, slots: group.slots.map((slot) => ({ ...slot })) })
     }
   }
-  return { images, groups }
+  return { images, groups, issues }
 }
 
 export function findWallpaperImage(

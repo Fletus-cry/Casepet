@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   BUILTIN_WALLPAPER_REGISTRY,
   createDefaultDynamicWallpaper,
+  duplicateSlotTimes,
   formatClockTime,
   millisecondsUntilNextSlot,
   minutesInTimezone,
@@ -12,6 +13,7 @@ import {
   resolveSlotIndex,
   resolveWallpaperIdAt,
   secondsInTimezone,
+  staticGroupImages,
   type WallpaperSlot
 } from '../src/shared/wallpapers'
 
@@ -119,6 +121,57 @@ test('重复时间：同一分钟由靠后的节点生效，其余时间仍按�
   assert.equal(resolveSlot(slots, 7 * 60)?.time, '12:00')
   assert.equal(resolveSlot(slots, 12 * 60)?.time, '12:00')
   assert.equal(resolveSlot(slots, 18 * 60)?.time, '12:00')
+  assert.deepEqual(duplicateSlotTimes(slots), ['08:00'])
+})
+
+test('旧配置含重复时间时按 last-wins 兼容加载，并可通过 helper 给出警告依据', () => {
+  const config = normalizeDynamicWallpaper({
+    enabled: true,
+    slots: [
+      { id: 'a', label: '早', time: '08:00', image: 'wave-morning' },
+      { id: 'b', label: '晚', time: '08:00', image: 'wave-rain' },
+      { id: 'c', label: '中午', time: '12:00', image: 'wave-dusk' }
+    ]
+  })
+  assert.equal(config.slots.length, 3)
+  assert.equal(config.slots.filter((slot) => slot.time === '08:00').length, 2)
+  assert.deepEqual(duplicateSlotTimes(config.slots), ['08:00'])
+  // 兼容模式：同一分钟由排序后靠后的节点生效。
+  assert.equal(resolveSlot(config.slots, 8 * 60)?.image, 'wave-rain')
+})
+
+test('静态组的多张 slot 都进入静态壁纸列表，全天显示各自图片', () => {
+  const imageIds = ['still-a', 'still-b', 'still-c']
+  const registry = {
+    ...BUILTIN_WALLPAPER_REGISTRY,
+    images: [
+      ...BUILTIN_WALLPAPER_REGISTRY.images,
+      ...imageIds.map((id) => ({
+        id,
+        name: `静态合辑 · ${id}`,
+        file: `${id}.png`,
+        groupId: 'still-pack',
+        groupName: '静态合辑',
+        category: '静态',
+        groupMode: 'static' as const,
+        rotationEligible: false
+      }))
+    ]
+  }
+  assert.deepEqual(
+    staticGroupImages(registry).map((image) => image.id),
+    ['spinning-wheel-1', 'spinning-wheel-2', 'still-a', 'still-b', 'still-c']
+  )
+  // 选择其中一张作为独立图静态模式后，任意时刻都显示它。
+  for (const id of imageIds) {
+    const config = normalizeDynamicWallpaper(
+      { standaloneMode: id },
+      registry
+    )
+    assert.equal(config.standaloneMode, id)
+    assert.equal(resolveWallpaperIdAt(config, 0, registry), id)
+    assert.equal(resolveWallpaperIdAt(config, 23 * 60 + 59, registry), id)
+  }
 })
 
 test('归一化支持任意数量 slot，并保持乱序输入排序', () => {

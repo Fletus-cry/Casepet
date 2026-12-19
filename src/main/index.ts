@@ -36,6 +36,7 @@ import type {
   ThemePatch,
   WallpaperApplyResult,
   WallpaperInfo,
+  WallpaperLibrarySnapshot,
   WindowBounds
 } from '../shared/types'
 import {
@@ -62,6 +63,7 @@ import {
   getDynamicWallpaperState,
   openDynamicWallpaperExportFolder,
   openDynamicWallpaperPreview,
+  refreshDynamicWallpaperAfterLibraryChange,
   rememberStaticWallpaper,
   restoreStaticWallpaper,
   resumeDynamicWallpaper,
@@ -71,7 +73,10 @@ import {
 } from './dynamic-wallpaper'
 import {
   listWallpapers,
+  reloadWallpaperLibrary,
   setSystemWallpaper,
+  startWallpaperLibraryWatch,
+  stopWallpaperLibraryWatch,
   wallpaperPath,
   wallpaperRegistry,
   WALLPAPER_GALLERY_URL
@@ -785,6 +790,17 @@ function wallpaperList(): WallpaperInfo[] {
       rotationEligible
     })
   )
+}
+
+/** 重新扫描壁纸库并返回渲染层需要的完整快照。 */
+async function reloadWallpaperSnapshot(): Promise<WallpaperLibrarySnapshot> {
+  reloadWallpaperLibrary()
+  const { missing } = await refreshDynamicWallpaperAfterLibraryChange()
+  return {
+    list: wallpaperList(),
+    registry: wallpaperRegistry(),
+    missing
+  }
 }
 
 function openImporter(
@@ -2128,6 +2144,10 @@ function registerIpc(): void {
 
   ipcMain.handle('wallpaper:registry', async () => wallpaperRegistry())
 
+  ipcMain.handle('wallpaper:reload', async (): Promise<WallpaperLibrarySnapshot> => {
+    return reloadWallpaperSnapshot()
+  })
+
   ipcMain.handle(
     'wallpaper:apply',
     async (_event, id: unknown): Promise<WallpaperApplyResult> => {
@@ -2529,6 +2549,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     quitting = true
     clearAllAutoPlayTimers()
+    stopWallpaperLibraryWatch()
     void shutdownDynamicWallpaper()
   })
 
@@ -2537,6 +2558,12 @@ if (!gotLock) {
   })
 
   app.whenReady().then(() => {
+    // userData/wallpapers 变化后自动重新扫描，并把新快照推给已打开的主题面板。
+    startWallpaperLibraryWatch(() => {
+      void reloadWallpaperSnapshot()
+        .then((snapshot) => broadcast('wallpaper:library-changed', snapshot))
+        .catch((error) => console.warn('[wallpaper] 推送壁纸库更新失败', error))
+    })
     void bootstrap().catch((error) => {
       console.error('[pet] bootstrap failed', error)
     })

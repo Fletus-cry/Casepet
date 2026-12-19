@@ -25,6 +25,7 @@ export {
   createWallpaperRegistry,
   defaultSlotsForRegistry,
   defaultStaticWallpaperId,
+  duplicateSlotTimes,
   findWallpaperImage,
   formatClockTime,
   mergeWallpaperRegistries,
@@ -37,6 +38,8 @@ export type {
   WallpaperGroupPreset,
   WallpaperImage,
   WallpaperManifestInput,
+  WallpaperManifestIssue,
+  WallpaperManifestIssueCode,
   WallpaperRegistry,
   WallpaperSlot
 } from './wallpaper-manifest'

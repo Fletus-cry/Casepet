@@ -331,9 +331,14 @@
         <div class="theme-section-title">静态壁纸</div>
         <p class="theme-section-desc">点击缩略图立即更换系统壁纸，并停用动态壁纸。</p>
         <div id="theme-wallpapers" class="wallpaper-groups"></div>
-        <button id="theme-wallpaper-more" class="theme-more-btn" type="button">
-          更多背景…（在浏览器中打开）
-        </button>
+        <div class="theme-wallpaper-actions">
+          <button id="theme-wallpaper-refresh" class="theme-more-btn" type="button">
+            刷新壁纸库
+          </button>
+          <button id="theme-wallpaper-more" class="theme-more-btn" type="button">
+            更多背景…（在浏览器中打开）
+          </button>
+        </div>
 
         <div class="theme-section-title">动态时间壁纸</div>
         <div id="dynamic-card" class="dynamic-card">
@@ -401,7 +406,8 @@
               <select id="dynamic-standalone" class="theme-select" aria-label="独立图静态模式"></select>
             </div>
             <p class="theme-hint">
-              时段数量不固定，可增删并按任意时间排序；静态组只有 1 张图并全天显示。
+              时段数量不固定，可增删并按任意时间排序；同一组内时间不能重复。
+              静态组可包含 1..32 个 slot，每个 slot 都是独立静态壁纸，按「组名 · slot 名」展示。
               独立图只作为静态模式，不参与每日轮换。启用后由 Casepet 内置宿主接管桌面壁纸，无需安装 Lively。
             </p>
           </div>
