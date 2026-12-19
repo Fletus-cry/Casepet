@@ -11,21 +11,22 @@ import type {
   WallpaperInfo
 } from '../../shared/types'
 import {
-  STANDALONE_WALLPAPER_IDS,
+  BUILTIN_WALLPAPER_REGISTRY,
+  MAX_WALLPAPER_SLOTS,
   TIMEZONE_OPTIONS,
-  WALLPAPER_CATALOG,
-  WALLPAPER_SCENE_LABELS,
   createDefaultDynamicWallpaper,
-  findWallpaper,
   formatClockTime,
   minutesInTimezone,
+  parseClockTime,
   resolveSlot,
   resolveSlotIndex,
   type DynamicWallpaperConfig,
   type DynamicWallpaperActionResult,
   type DynamicWallpaperState,
   type StandaloneWallpaperMode,
-  type WallpaperScene
+  type WallpaperImage,
+  type WallpaperRegistry,
+  type WallpaperSlot
 } from '../../shared/wallpapers'
 import {
   AUTOPLAY_MAX_SECONDS,
@@ -155,6 +156,11 @@ const dynamicSettingsToggle =
 const dynamicSettingsBody =
   document.querySelector<HTMLDivElement>('#dynamic-settings-body')!
 const dynamicSlotsEl = document.querySelector<HTMLDivElement>('#dynamic-slots')!
+const dynamicSlotAddBtn =
+  document.querySelector<HTMLButtonElement>('#dynamic-slot-add')!
+const dynamicGroupEl = document.querySelector<HTMLSelectElement>('#dynamic-group')!
+const dynamicGroupApplyBtn =
+  document.querySelector<HTMLButtonElement>('#dynamic-group-apply')!
 const dynamicTransitionEl =
   document.querySelector<HTMLInputElement>('#dynamic-transition')!
 const dynamicTransitionValueEl =
@@ -1145,14 +1151,19 @@ function previewThemeFromControls(): void {
   }, 140)
 }
 
-const SCENE_ORDER: WallpaperScene[] = ['wave', 'garden', 'standalone']
 let wallpaperItems: WallpaperInfo[] = []
+let wallpaperRegistry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
 let currentDynamicState: DynamicWallpaperState | null = null
 let dynamicBusy = false
 let dynamicSlotsSignature = ''
 let dynamicClockTimer: number | null = null
 let previewSlotId = ''
+let previewImageSrc = ''
 let previewActiveLayer = 0
+
+function wallpaperImage(id: string): WallpaperImage | undefined {
+  return wallpaperRegistry.images.find((item) => item.id === id)
+}
 
 function wallpaperPreviewUrl(id: string): string {
   return (
@@ -1162,18 +1173,18 @@ function wallpaperPreviewUrl(id: string): string {
 }
 
 function wallpaperDisplayName(id: string): string {
-  return findWallpaper(id)?.name ?? id
+  return wallpaperImage(id)?.name ?? id
 }
 
-// 主选项面板顶部的时间动态壁纸入口：缩略图 + 四时段轴 + 启用状态
+// 主选项面板顶部的时间动态壁纸入口：缩略图 + N 节点时间轴 + 启用状态
 function updateDynamicEntry(): void {
-  const config = currentDynamicState?.config ?? createDefaultDynamicWallpaper()
+  const config = currentDynamicState?.config ?? createDefaultDynamicWallpaper(wallpaperRegistry)
   const minutes = minutesInTimezone(new Date(), config.timezone)
   const standalone =
     config.standaloneMode === 'off' ? null : config.standaloneMode
   const slot = standalone ? null : resolveSlot(config.slots, minutes)
-  const wallpaperId = standalone ?? slot?.wallpaperId
-  if (wallpaperId) dynamicEntryThumb.src = wallpaperPreviewUrl(wallpaperId)
+  const imageId = standalone ?? slot?.image
+  if (imageId) dynamicEntryThumb.src = wallpaperPreviewUrl(imageId)
 
   const enabled = currentDynamicState?.config.enabled === true
   dynamicEntryState.textContent = enabled ? '已启用' : '未启用'
@@ -1184,7 +1195,7 @@ function updateDynamicEntry(): void {
   } else if (slot) {
     dynamicEntryDesc.textContent = `当前 ${slot.label} · 按本地时间自动切换`
   } else {
-    dynamicEntryDesc.textContent = '按本地时间在四个节点交叉淡入淡出'
+    dynamicEntryDesc.textContent = '按时间表自动切换'
   }
 
   dynamicEntryAxis.innerHTML = ''
@@ -1222,19 +1233,25 @@ function renderWallpapers(items: WallpaperInfo[]): void {
     return
   }
   themeWallpaperStatusEl.textContent = ''
-  for (const scene of SCENE_ORDER) {
-    const sceneItems = items.filter(
-      (item) => findWallpaper(item.id)?.scene === scene
-    )
-    if (!sceneItems.length) continue
-    const group = document.createElement('div')
-    group.className = 'wallpaper-group'
+  const groups: Array<{ category: string; items: WallpaperInfo[] }> = []
+  for (const item of items) {
+    const category = item.category || item.groupName || '壁纸'
+    let group = groups.find((entry) => entry.category === category)
+    if (!group) {
+      group = { category, items: [] }
+      groups.push(group)
+    }
+    group.items.push(item)
+  }
+  for (const group of groups) {
+    const node = document.createElement('div')
+    node.className = 'wallpaper-group'
     const title = document.createElement('p')
     title.className = 'wallpaper-group-title'
-    title.textContent = WALLPAPER_SCENE_LABELS[scene]
+    title.textContent = group.category
     const grid = document.createElement('div')
     grid.className = 'wallpaper-grid'
-    for (const item of sceneItems) {
+    for (const item of group.items) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'wallpaper-card'
@@ -1251,17 +1268,26 @@ function renderWallpapers(items: WallpaperInfo[]): void {
       button.addEventListener('click', () => void applyWallpaperItem(item, button))
       grid.appendChild(button)
     }
-    group.append(title, grid)
-    themeWallpapersEl.appendChild(group)
+    node.append(title, grid)
+    themeWallpapersEl.appendChild(node)
   }
 }
 
 async function refreshWallpaperList(): Promise<void> {
   try {
-    wallpaperItems = await window.petAPI.listWallpapers()
+    const [items, registry] = await Promise.all([
+      window.petAPI.listWallpapers(),
+      window.petAPI.getWallpaperRegistry()
+    ])
+    wallpaperItems = items
+    wallpaperRegistry = registry
     renderWallpapers(wallpaperItems)
     updateDynamicEntry()
-    if (currentDynamicState) updateDynamicPreview(currentDynamicState.config)
+    if (currentDynamicState) {
+      renderDynamicSlots(currentDynamicState.config)
+      renderGroupPresets()
+      updateDynamicPreview(currentDynamicState.config)
+    }
   } catch (error) {
     themeWallpaperStatusEl.textContent = `壁纸列表读取失败：${errorText(error)}`
   }
@@ -1337,13 +1363,37 @@ function renderStandaloneOptions(selected: StandaloneWallpaperMode): void {
   off.value = 'off'
   off.textContent = '关闭（每日轮换）'
   dynamicStandaloneEl.appendChild(off)
-  for (const id of STANDALONE_WALLPAPER_IDS) {
+  const staticImages = wallpaperRegistry.images.filter((image) => !image.rotationEligible)
+  for (const image of staticImages) {
     const option = document.createElement('option')
-    option.value = id
-    option.textContent = `静态 · ${wallpaperDisplayName(id)}`
+    option.value = image.id
+    option.textContent = `静态 · ${image.name}`
     dynamicStandaloneEl.appendChild(option)
   }
+  if (selected !== 'off' && !staticImages.some((image) => image.id === selected)) {
+    const custom = document.createElement('option')
+    custom.value = selected
+    custom.textContent = `静态 · ${wallpaperDisplayName(selected)}（自定义）`
+    dynamicStandaloneEl.appendChild(custom)
+  }
   dynamicStandaloneEl.value = selected
+}
+
+function renderGroupPresets(): void {
+  const previous = dynamicGroupEl.value
+  dynamicGroupEl.innerHTML = ''
+  for (const group of wallpaperRegistry.groups) {
+    const option = document.createElement('option')
+    option.value = group.id
+    option.textContent = `${group.name} · ${
+      group.mode === 'static' ? '静态 1 张' : `${group.slots.length} 个时段`
+    }`
+    dynamicGroupEl.appendChild(option)
+  }
+  if (previous && wallpaperRegistry.groups.some((group) => group.id === previous)) {
+    dynamicGroupEl.value = previous
+  }
+  dynamicGroupApplyBtn.disabled = wallpaperRegistry.groups.length === 0
 }
 
 function renderTimeAxis(config: DynamicWallpaperConfig): void {
@@ -1359,6 +1409,7 @@ function renderTimeAxis(config: DynamicWallpaperConfig): void {
     button.className = `time-node${index === activeIndex ? ' active' : ''}`
     button.dataset.slotId = slot.id
     button.title = `预览 ${slot.time} ${slot.label}`
+    button.setAttribute('aria-label', `时段 ${index + 1}：${slot.time} ${slot.label}`)
     const dot = document.createElement('span')
     dot.className = 'time-node-dot'
     const time = document.createElement('span')
@@ -1368,19 +1419,24 @@ function renderTimeAxis(config: DynamicWallpaperConfig): void {
     label.className = 'time-node-label'
     label.textContent = slot.label
     button.append(dot, time, label)
-    const minutes = slot.time
-      .split(':')
-      .reduce((total, part) => total * 60 + Number(part), 0)
-    button.addEventListener('click', () =>
-      openWallpaperPreview(Number.isFinite(minutes) ? minutes : nowMinutes)
-    )
+    const minutes = parseClockTime(slot.time)
+    button.addEventListener('click', () => openWallpaperPreview(minutes ?? nowMinutes))
     dynamicAxisEl.appendChild(button)
   })
 }
 
+function slotImageOptions(slot: WallpaperSlot): WallpaperImage[] {
+  const rotation = wallpaperRegistry.images.filter((image) => image.rotationEligible)
+  const current = wallpaperImage(slot.image)
+  if (current && !rotation.some((image) => image.id === current.id)) {
+    return [current, ...rotation]
+  }
+  return rotation
+}
+
 function renderDynamicSlots(config: DynamicWallpaperConfig): void {
   const signature = config.slots
-    .map((slot) => `${slot.id}:${slot.time}:${slot.wallpaperId}`)
+    .map((slot) => `${slot.id}:${slot.label}:${slot.time}:${slot.image}`)
     .join('|')
   if (signature === dynamicSlotsSignature) return
   dynamicSlotsSignature = signature
@@ -1388,9 +1444,17 @@ function renderDynamicSlots(config: DynamicWallpaperConfig): void {
   for (const slot of config.slots) {
     const row = document.createElement('div')
     row.className = 'dynamic-slot-row'
-    const name = document.createElement('span')
-    name.className = 'dynamic-slot-name'
-    name.textContent = slot.label
+    row.dataset.slotId = slot.id
+
+    const label = document.createElement('input')
+    label.type = 'text'
+    label.className = 'theme-select dynamic-slot-label'
+    label.value = slot.label
+    label.maxLength = 24
+    label.dataset.slotId = slot.id
+    label.dataset.field = 'label'
+    label.setAttribute('aria-label', `${slot.label}名称`)
+
     const time = document.createElement('input')
     time.type = 'time'
     time.className = 'theme-select dynamic-slot-time'
@@ -1398,22 +1462,40 @@ function renderDynamicSlots(config: DynamicWallpaperConfig): void {
     time.dataset.slotId = slot.id
     time.dataset.field = 'time'
     time.setAttribute('aria-label', `${slot.label}时间`)
+
     const image = document.createElement('select')
     image.className = 'theme-select dynamic-slot-image'
     image.dataset.slotId = slot.id
-    image.dataset.field = 'wallpaper'
+    image.dataset.field = 'image'
     image.setAttribute('aria-label', `${slot.label}壁纸`)
-    for (const item of WALLPAPER_CATALOG) {
-      if (!item.rotationEligible) continue
+    const options = slotImageOptions(slot)
+    for (const item of options) {
       const option = document.createElement('option')
       option.value = item.id
       option.textContent = item.name
       image.appendChild(option)
     }
-    image.value = slot.wallpaperId
-    row.append(name, time, image)
+    if (!options.some((item) => item.id === slot.image)) {
+      const option = document.createElement('option')
+      option.value = slot.image
+      option.textContent = wallpaperDisplayName(slot.image)
+      image.appendChild(option)
+    }
+    image.value = slot.image
+
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.className = 'dynamic-slot-remove'
+    remove.textContent = '×'
+    remove.title = `删除时段「${slot.label}」`
+    remove.dataset.slotId = slot.id
+    remove.dataset.action = 'remove'
+    remove.disabled = config.slots.length <= 1
+
+    row.append(label, time, image, remove)
     dynamicSlotsEl.appendChild(row)
   }
+  dynamicSlotAddBtn.disabled = config.slots.length >= MAX_WALLPAPER_SLOTS
 }
 
 function updateDynamicPreview(config: DynamicWallpaperConfig): void {
@@ -1426,12 +1508,68 @@ function updateDynamicPreview(config: DynamicWallpaperConfig): void {
   const minutes = minutesInTimezone(new Date(), config.timezone)
   const slot = resolveSlot(config.slots, minutes)
   if (slot) {
-    dynamicPreviewImgEl.src = wallpaperPreviewUrl(slot.wallpaperId)
+    dynamicPreviewImgEl.src = wallpaperPreviewUrl(slot.image)
     dynamicPreviewTagEl.textContent = `${slot.label} · ${slot.time}`
+  } else {
+    dynamicPreviewTagEl.textContent = '无时段'
   }
-  dynamicSubtitleEl.textContent = config.slots
-    .map((item) => `${item.time} ${item.label}`)
-    .join(' · ')
+  dynamicSubtitleEl.textContent = config.slots.length
+    ? config.slots.map((item) => `${item.time} ${item.label}`).join(' · ')
+    : '尚未配置时段'
+}
+
+function nextSlotTime(slots: readonly WallpaperSlot[]): string {
+  const latest = slots.reduce(
+    (max, slot) => Math.max(max, parseClockTime(slot.time) ?? 0),
+    -120
+  )
+  return formatClockTime(latest + 120)
+}
+
+function nextSlotId(slots: readonly WallpaperSlot[]): string {
+  const used = new Set(slots.map((slot) => slot.id))
+  let index = 1
+  while (used.has(`slot-${index}`)) index += 1
+  return `slot-${index}`
+}
+
+async function addDynamicSlot(): Promise<void> {
+  const state = currentDynamicState
+  if (!state || state.config.slots.length >= MAX_WALLPAPER_SLOTS) return
+  const fallbackImage =
+    wallpaperRegistry.images.find((image) => image.rotationEligible)?.id ??
+    state.config.slots[0]?.image ??
+    ''
+  const slot: WallpaperSlot = {
+    id: nextSlotId(state.config.slots),
+    label: `时段 ${state.config.slots.length + 1}`,
+    time: nextSlotTime(state.config.slots),
+    image: fallbackImage
+  }
+  await persistDynamicConfig({
+    ...state.config,
+    slots: [...state.config.slots, slot]
+  })
+}
+
+async function removeDynamicSlot(slotId: string): Promise<void> {
+  const state = currentDynamicState
+  if (!state || state.config.slots.length <= 1) return
+  await persistDynamicConfig({
+    ...state.config,
+    slots: state.config.slots.filter((slot) => slot.id !== slotId)
+  })
+}
+
+async function loadSelectedGroup(): Promise<void> {
+  const state = currentDynamicState
+  if (!state) return
+  const group = wallpaperRegistry.groups.find((item) => item.id === dynamicGroupEl.value)
+  if (!group) return
+  await persistDynamicConfig({
+    ...state.config,
+    slots: group.slots.map((slot) => ({ ...slot }))
+  })
 }
 
 function applyDynamicState(state: DynamicWallpaperState): void {
@@ -1443,6 +1581,7 @@ function applyDynamicState(state: DynamicWallpaperState): void {
   renderTimezoneOptions(config.timezone)
   renderStandaloneOptions(config.standaloneMode)
   renderDynamicSlots(config)
+  renderGroupPresets()
   updateDynamicPreview(config)
   renderTimeAxis(config)
   updateDynamicEntry()
@@ -1544,10 +1683,12 @@ function updatePreviewAt(minutes: number, immediate = false): void {
   const slot = resolveSlot(config.slots, minutes)
   if (!slot) return
   previewSlotEl.textContent = `${slot.label} · ${slot.time}`
-  previewCaptionEl.textContent = `${wallpaperDisplayName(slot.wallpaperId)} · 交叉淡入 ${(config.transitionMs / 1000).toFixed(1)} 秒`
-  if (slot.id !== previewSlotId) {
+  previewCaptionEl.textContent = `${wallpaperDisplayName(slot.image)} · 交叉淡入 ${(config.transitionMs / 1000).toFixed(1)} 秒`
+  const src = wallpaperPreviewUrl(slot.image)
+  if (slot.id !== previewSlotId || src !== previewImageSrc) {
     previewSlotId = slot.id
-    setPreviewImage(wallpaperPreviewUrl(slot.wallpaperId), immediate)
+    previewImageSrc = src
+    setPreviewImage(src, immediate)
   }
 }
 
@@ -1555,6 +1696,7 @@ function openWallpaperPreview(minutes?: number): void {
   if (!currentDynamicState) return
   const config = currentDynamicState.config
   previewSlotId = ''
+  previewImageSrc = ''
   previewDialogEl.classList.remove('hidden')
   updatePreviewAt(
     minutes ?? minutesInTimezone(new Date(), config.timezone),
@@ -2865,14 +3007,24 @@ dynamicSlotsEl.addEventListener('change', (event) => {
   if (!currentDynamicState || !target?.dataset.slotId) return
   const slotId = target.dataset.slotId
   const field = target.dataset.field
+  if (field !== 'label' && field !== 'time' && field !== 'image') return
   const slots = currentDynamicState.config.slots.map((slot) => {
     if (slot.id !== slotId) return slot
     if (field === 'time') return { ...slot, time: target.value }
-    if (field === 'wallpaper') return { ...slot, wallpaperId: target.value }
-    return slot
+    if (field === 'image') return { ...slot, image: target.value }
+    return { ...slot, label: target.value.slice(0, 24) }
   })
   void persistDynamicConfig({ ...currentDynamicState.config, slots })
 })
+dynamicSlotsEl.addEventListener('click', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    '[data-action="remove"]'
+  )
+  if (!target?.dataset.slotId) return
+  void removeDynamicSlot(target.dataset.slotId)
+})
+dynamicSlotAddBtn.addEventListener('click', () => void addDynamicSlot())
+dynamicGroupApplyBtn.addEventListener('click', () => void loadSelectedGroup())
 dynamicTransitionEl.addEventListener('input', () => {
   dynamicTransitionValueEl.textContent = `${Number(dynamicTransitionEl.value).toFixed(1)} 秒`
 })
@@ -2935,6 +3087,7 @@ previewTimeEl.addEventListener('input', () =>
 previewNowBtn.addEventListener('click', () => {
   if (!currentDynamicState) return
   previewSlotId = ''
+  previewImageSrc = ''
   updatePreviewAt(
     minutesInTimezone(new Date(), currentDynamicState.config.timezone),
     true

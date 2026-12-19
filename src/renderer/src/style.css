@@ -372,9 +372,16 @@ body:not(.desktop-mode) .desktop-only {
 .dynamic-entry-axis {
   position: relative;
   display: flex;
-  justify-content: space-between;
+  gap: 6px;
+  justify-content: flex-start;
   margin-top: auto;
   padding-top: 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dynamic-entry-axis::-webkit-scrollbar {
+  display: none;
 }
 
 .dynamic-entry-axis::before {
@@ -390,10 +397,11 @@ body:not(.desktop-mode) .desktop-only {
 .dynamic-entry-node {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  min-width: 36px;
 }
 
 .dynamic-entry-dot {
@@ -1612,9 +1620,22 @@ body.options-mode .model-select {
 .time-axis {
   position: relative;
   display: flex;
-  justify-content: space-between;
+  gap: 4px;
+  justify-content: flex-start;
   margin-top: 8px;
   padding-top: 2px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.time-axis::-webkit-scrollbar {
+  height: 4px;
+}
+
+.time-axis::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .time-axis::before {
@@ -1630,10 +1651,11 @@ body.options-mode .model-select {
 .time-node {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 1 0 54px;
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  min-width: 54px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1727,18 +1749,97 @@ body.options-mode .model-select {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 224px;
+  padding-right: 2px;
+  overflow-y: auto;
 }
 
 .dynamic-slot-row {
   display: grid;
-  grid-template-columns: 38px 84px minmax(0, 1fr);
+  grid-template-columns: minmax(64px, 0.9fr) 92px minmax(0, 1.4fr) 26px;
   gap: 6px;
   align-items: center;
 }
 
-.dynamic-slot-name {
-  color: #c8ccd4;
+.dynamic-slot-label {
+  min-width: 0;
+  padding: 0 7px;
+  cursor: text;
+}
+
+.dynamic-slot-remove {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: transparent;
+  color: #b9bec7;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dynamic-slot-remove:hover:not(:disabled) {
+  border-color: rgba(231, 111, 81, 0.7);
+  color: #ff9d86;
+}
+
+.dynamic-slot-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dynamic-slot-add {
+  width: 100%;
+  margin-top: 7px;
+  padding: 6px 0;
+  border: 1px dashed rgba(var(--accent-rgb), 0.5);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dynamic-slot-add:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb), 0.08);
+}
+
+.dynamic-slot-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dynamic-group-row {
+  display: flex;
+  gap: 6px;
+}
+
+.dynamic-group-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.dynamic-group-row button {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: var(--button-bg);
+  color: #eceef2;
   font-size: 12.5px;
+  cursor: pointer;
+}
+
+.dynamic-group-row button:hover:not(:disabled) {
+  background: var(--button-bg-hover);
+}
+
+.dynamic-group-row button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .theme-select {

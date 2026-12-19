@@ -25,6 +25,7 @@ import {
   renderWallpaperPageConfigScript,
   wallpaperPageUrl
 } from './wallpaper-page'
+import { loadWallpaperRegistry } from './wallpaper'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -106,7 +107,10 @@ function registerWallpaperPageProtocol(): void {
       if (path === '/assets/js/wallpaper-config.js') {
         return textResponse(
           activeConfig
-            ? renderWallpaperPageConfigScript(activeConfig)
+            ? renderWallpaperPageConfigScript(
+                activeConfig,
+                loadWallpaperRegistry().registry
+              )
             : 'window.CASEPET_WALLPAPER_CONFIG = null;\n',
           MIME['.js']
         )
@@ -393,7 +397,12 @@ async function pushPageConfig(
   config: DynamicWallpaperConfig
 ): Promise<void> {
   if (win.isDestroyed()) return
-  const page = createWallpaperPageConfig(config)
+  // 每次热更新重新读取 manifest，新增资源包无需重启宿主。
+  const page = createWallpaperPageConfig(
+    config,
+    new Date(),
+    loadWallpaperRegistry(true).registry
+  )
   try {
     await win.webContents.executeJavaScript(
       `window.__casepetWallpaper && window.__casepetWallpaper.applyConfig && window.__casepetWallpaper.applyConfig(${JSON.stringify(

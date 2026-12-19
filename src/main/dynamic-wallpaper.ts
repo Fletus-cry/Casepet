@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   DEFAULT_STATIC_WALLPAPER_ID,
+  defaultStaticWallpaperId,
   findWallpaper,
   normalizeDynamicWallpaper,
   type DynamicWallpaperActionResult,
@@ -25,8 +26,8 @@ import {
 } from './wallpaper-host'
 import { readDynamicWallpaperSettings, writeDynamicWallpaperSettings } from './dynamic-wallpaper-settings'
 import {
+  loadWallpaperRegistry,
   setSystemWallpaper,
-  wallpaperDir,
   wallpaperPath
 } from './wallpaper'
 
@@ -48,6 +49,7 @@ function livelyExportDir(): string {
 
 async function loadSettings(): Promise<DynamicWallpaperSettings> {
   if (!cachedSettings) {
+    const registry = loadWallpaperRegistry().registry
     const file = settingsPath()
     if (!existsSync(file)) {
       // 从旧的 Lively 配置文件名迁移一次，避免用户时间表丢失
@@ -55,12 +57,13 @@ async function loadSettings(): Promise<DynamicWallpaperSettings> {
       if (existsSync(legacy)) {
         cachedSettings = await writeDynamicWallpaperSettings(
           file,
-          await readDynamicWallpaperSettings(legacy)
+          await readDynamicWallpaperSettings(legacy, registry),
+          registry
         )
         return cachedSettings
       }
     }
-    cachedSettings = await readDynamicWallpaperSettings(file)
+    cachedSettings = await readDynamicWallpaperSettings(file, registry)
   }
   return cachedSettings
 }
@@ -68,7 +71,11 @@ async function loadSettings(): Promise<DynamicWallpaperSettings> {
 async function persistSettings(
   settings: DynamicWallpaperSettings
 ): Promise<DynamicWallpaperSettings> {
-  cachedSettings = await writeDynamicWallpaperSettings(settingsPath(), settings)
+  cachedSettings = await writeDynamicWallpaperSettings(
+    settingsPath(),
+    settings,
+    loadWallpaperRegistry().registry
+  )
   return cachedSettings
 }
 
@@ -97,7 +104,8 @@ export async function saveDynamicWallpaperConfig(
   value: unknown
 ): Promise<DynamicWallpaperState> {
   const settings = await loadSettings()
-  const dynamic: DynamicWallpaperConfig = normalizeDynamicWallpaper(value)
+  const registry = loadWallpaperRegistry().registry
+  const dynamic: DynamicWallpaperConfig = normalizeDynamicWallpaper(value, registry)
   const next = await persistSettings({ ...settings, dynamic })
   if (currentWallpaperHostInfo().running) {
     await updateWallpaperHost(next.dynamic)
@@ -177,11 +185,13 @@ export async function stopDynamicWallpaper(): Promise<DynamicWallpaperActionResu
 export async function restoreStaticWallpaper(): Promise<DynamicWallpaperActionResult> {
   const settings = await loadSettings()
   stopWallpaperHost()
+  const registry = loadWallpaperRegistry().registry
+  const fallbackId = defaultStaticWallpaperId(registry) || DEFAULT_STATIC_WALLPAPER_ID
   const preferred =
-    settings.lastStaticWallpaperId && findWallpaper(settings.lastStaticWallpaperId)
+    settings.lastStaticWallpaperId && findWallpaper(settings.lastStaticWallpaperId, registry)
       ? settings.lastStaticWallpaperId
-      : DEFAULT_STATIC_WALLPAPER_ID
-  const path = wallpaperPath(preferred) ?? wallpaperPath(DEFAULT_STATIC_WALLPAPER_ID)
+      : fallbackId
+  const path = wallpaperPath(preferred) ?? wallpaperPath(fallbackId)
   if (!path) {
     const next = await persistSettings({
       ...settings,
@@ -216,7 +226,7 @@ export async function restoreStaticWallpaper(): Promise<DynamicWallpaperActionRe
   return {
     ok: true,
     state: { config: next.dynamic, status: buildStatus(next) },
-    hint: `已恢复静态壁纸「${findWallpaper(preferred)?.name ?? preferred}」。`
+    hint: `已恢复静态壁纸「${findWallpaper(preferred, registry)?.name ?? preferred}」。`
   }
 }
 
@@ -225,13 +235,14 @@ async function exportPackage(settings: DynamicWallpaperSettings): Promise<BuiltL
   if (!templateDir) {
     throw new Error('未找到壁纸页面模板（resources/lively）')
   }
-  const wallpaperRoot = wallpaperDir()
-  if (!existsSync(wallpaperRoot)) throw new Error('未找到内置壁纸资源')
+  const registry = loadWallpaperRegistry().registry
+  if (!registry.images.length) throw new Error('未找到可用壁纸资源')
   return buildLivelyPackage({
     config: settings.dynamic,
     outputDir: livelyExportDir(),
     templateDir,
-    wallpaperDir: wallpaperRoot
+    registry,
+    resolveImagePath: (id) => wallpaperPath(id)
   })
 }
 
@@ -285,7 +296,7 @@ export async function openDynamicWallpaperExportFolder(): Promise<DynamicWallpap
  * 用户主动应用静态壁纸时记录，并停用动态壁纸，保证“恢复静态壁纸”有明确目标。
  */
 export async function rememberStaticWallpaper(id: string): Promise<void> {
-  if (!findWallpaper(id)) return
+  if (!findWallpaper(id, loadWallpaperRegistry().registry)) return
   stopWallpaperHost()
   const settings = await loadSettings()
   await persistSettings({
