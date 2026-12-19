@@ -1,51 +1,132 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import type { WallpaperGroupPreset, WallpaperRegistry } from '../shared/wallpapers'
+import {
+  listPackDirs,
+  scanWallpaperManifestDirs,
+  watchWallpaperDirectories,
+  type LoadedWallpaperRegistry,
+  type WallpaperLibraryWatcher
+} from './wallpaper-library'
 
 const execFileAsync = promisify(execFile)
+
+export type { LoadedWallpaperRegistry } from './wallpaper-library'
 
 export interface WallpaperInfo {
   id: string
   name: string
   path: string
+  groupId: string
+  groupName: string
+  category: string
+  mode: 'time' | 'static'
+  rotationEligible: boolean
 }
 
 export const WALLPAPER_GALLERY_URL =
   'https://uttu.merui.net/gallery/scrapbook/?type=backgrounds'
 
-const WALLPAPERS = [
-  { id: 'wave-morning', name: '浪潮之初 · 清晨', file: '01-wave-morning.png' },
-  { id: 'wave-dusk', name: '浪潮之初 · 黄昏', file: '02-wave-dusk.png' },
-  { id: 'wave-night', name: '浪潮之初 · 夜晚', file: '03-wave-night.png' },
-  { id: 'wave-rain', name: '浪潮之初 · 阴雨', file: '04-wave-rain.png' },
-  { id: 'garden-morning', name: '信风花园 · 清晨', file: '05-garden-morning.png' },
-  { id: 'garden-day', name: '信风花园 · 白天', file: '06-garden-day.png' },
-  { id: 'garden-dusk', name: '信风花园 · 黄昏', file: '07-garden-dusk.png' },
-  { id: 'garden-night', name: '信风花园 · 夜晚', file: '08-garden-night.png' },
-  { id: 'spinning-wheel-1', name: '湖中纺车 · 一', file: '09-spinning-wheel-1.png' },
-  { id: 'spinning-wheel-2', name: '湖中纺车 · 二', file: '10-spinning-wheel-2.png' }
-]
+let cache: LoadedWallpaperRegistry | null = null
+let libraryWatcher: WallpaperLibraryWatcher | null = null
 
-function wallpaperDir(): string {
+export function wallpaperDir(): string {
   const candidates = [
     join(process.resourcesPath, 'wallpapers'),
     join(app.getAppPath(), 'resources', 'wallpapers')
   ]
   return (
-    candidates.find((dir) => WALLPAPERS.some((item) => existsSync(join(dir, item.file)))) ??
+    candidates.find((dir) => existsSync(join(dir, 'manifest.json'))) ??
+    candidates.find((dir) => existsSync(dir)) ??
     candidates[1]
   )
 }
 
+/** 用户壁纸包目录：后续可由 Casepet-resourse 同步或用户自行投放。 */
+export function userWallpaperDir(): string {
+  return join(app.getPath('userData'), 'wallpapers')
+}
+
+function manifestDirs(): string[] {
+  const builtin = wallpaperDir()
+  const user = userWallpaperDir()
+  return [builtin, ...listPackDirs(builtin), user, ...listPackDirs(user)]
+}
+
+/**
+ * 加载内置包、resources 扩展包与用户包。同名 id 以先出现的为准，
+ * 因此内置壁纸不会被意外覆盖，后续资源包只需新增 id。
+ */
+export function loadWallpaperRegistry(force = false): LoadedWallpaperRegistry {
+  if (cache && !force) return cache
+  cache = scanWallpaperManifestDirs(manifestDirs(), wallpaperDir())
+  for (const issue of cache.registry.issues) {
+    console.warn('[wallpaper] manifest 校验提示', issue.message)
+  }
+  return cache
+}
+
+/** 强制重新扫描壁纸目录（面板打开 / 手动刷新 / 文件监听触发时调用）。 */
+export function reloadWallpaperLibrary(): LoadedWallpaperRegistry {
+  const loaded = loadWallpaperRegistry(true)
+  libraryWatcher?.refresh()
+  return loaded
+}
+
+/** 需要监听的用户目录：根目录、packs 目录以及每个已存在的 pack。 */
+export function wallpaperWatchDirs(): string[] {
+  const user = userWallpaperDir()
+  return [user, join(user, 'packs'), ...listPackDirs(user)]
+}
+
+/** 监听 userData/wallpapers，变化后重新扫描并通知调用方。 */
+export function startWallpaperLibraryWatch(onChange: () => void): void {
+  if (libraryWatcher) return
+  // 目录不存在时先创建，否则用户首次往里投放资源包时无人监听。
+  try {
+    mkdirSync(userWallpaperDir(), { recursive: true })
+  } catch (error) {
+    console.warn('[wallpaper] 创建用户壁纸目录失败', error)
+  }
+  libraryWatcher = watchWallpaperDirectories(wallpaperWatchDirs, onChange)
+}
+
+export function stopWallpaperLibraryWatch(): void {
+  libraryWatcher?.close()
+  libraryWatcher = null
+}
+
+export function wallpaperRegistry(): WallpaperRegistry {
+  return loadWallpaperRegistry().registry
+}
+
+export function wallpaperGroups(): WallpaperGroupPreset[] {
+  return wallpaperRegistry().groups
+}
+
+export function wallpaperPath(id: string): string | null {
+  const file = loadWallpaperRegistry().paths.get(id)
+  return file && existsSync(file) ? file : null
+}
+
 export function listWallpapers(): WallpaperInfo[] {
-  return WALLPAPERS.map((item) => ({
-    id: item.id,
-    name: item.name,
-    path: join(wallpaperDir(), item.file)
-  })).filter((item) => existsSync(item.path))
+  const { registry, paths } = loadWallpaperRegistry()
+  return registry.images
+    .map((image) => ({
+      id: image.id,
+      name: image.name,
+      path: paths.get(image.id) ?? '',
+      groupId: image.groupId,
+      groupName: image.groupName,
+      category: image.category,
+      mode: image.groupMode,
+      rotationEligible: image.rotationEligible
+    }))
+    .filter((item) => item.path && existsSync(item.path))
 }
 
 async function setWallpaperStyle(): Promise<void> {

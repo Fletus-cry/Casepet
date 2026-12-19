@@ -1,0 +1,61 @@
+{
+  "panelOpened": true,
+  "baselineCards": 10,
+  "packAddedWithoutRestart": true,
+  "cardCountAfterPack": 15,
+  "staticNamesAfterPack": [
+    "测试静态 · 春",
+    "测试静态 · 夏",
+    "测试静态 · 秋"
+  ],
+  "groupPresetOptions": [
+    {
+      "value": "group:wave",
+      "text": "浪潮之初 · 4 个时段"
+    },
+    {
+      "value": "group:garden",
+      "text": "信风花园 · 4 个时段"
+    },
+    {
+      "value": "static:spinning-wheel-1",
+      "text": "湖中纺车 · 一 · 静态"
+    },
+    {
+      "value": "static:spinning-wheel-2",
+      "text": "湖中纺车 · 二 · 静态"
+    },
+    {
+      "value": "group:demo-time",
+      "text": "演示时间组 · 2 个时段"
+    },
+    {
+      "value": "static:test-still-1",
+      "text": "测试静态 · 春"
+    },
+    {
+      "value": "static:test-still-2",
+      "text": "测试静态 · 夏"
+    },
+    {
+      "value": "static:test-still-3",
+      "text": "测试静态 · 秋"
+    }
+  ],
+  "duplicateTime": "05:30",
+  "duplicateBlockedApply": true,
+  "duplicateInlineErrors": 2,
+  "duplicateWarningText": "该时间已存在：05:30；请修改为唯一时间后再保存/应用。",
+  "duplicateSaveBlocked": true,
+  "fixedApplyEnabled": true,
+  "savedTimesUnique": true,
+  "staticPresetOptions": [
+    "测试静态 · 春",
+    "测试静态 · 夏",
+    "测试静态 · 秋"
+  ],
+  "staticPresetApplied": true,
+  "missingPackNotified": true,
+  "missingText": "已应用的壁纸已被删除：测试静态 · 夏；当前配置已回退，请重新选择壁纸。",
+  "pageStillAlive": true
+}

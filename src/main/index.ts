@@ -36,6 +36,7 @@ import type {
   ThemePatch,
   WallpaperApplyResult,
   WallpaperInfo,
+  WallpaperLibrarySnapshot,
   WindowBounds
 } from '../shared/types'
 import {
@@ -57,11 +58,33 @@ import {
   petViewConfig,
   saveConfig
 } from './store'
-import { listWallpapers, setSystemWallpaper, WALLPAPER_GALLERY_URL } from './wallpaper'
+import {
+  applyDynamicWallpaper,
+  getDynamicWallpaperState,
+  openDynamicWallpaperExportFolder,
+  openDynamicWallpaperPreview,
+  refreshDynamicWallpaperAfterLibraryChange,
+  rememberStaticWallpaper,
+  restoreStaticWallpaper,
+  resumeDynamicWallpaper,
+  saveDynamicWallpaperConfig,
+  shutdownDynamicWallpaper,
+  stopDynamicWallpaper
+} from './dynamic-wallpaper'
+import {
+  listWallpapers,
+  reloadWallpaperLibrary,
+  setSystemWallpaper,
+  startWallpaperLibraryWatch,
+  stopWallpaperLibraryWatch,
+  wallpaperPath,
+  wallpaperRegistry,
+  WALLPAPER_GALLERY_URL
+} from './wallpaper'
 import {
   importLocalBatchFiles,
   importLocalBatchFolder,
-  importLocalModel,
+  importLocalModels,
   importRemoteModel
 } from './importer'
 import {
@@ -106,6 +129,11 @@ if (process.argv.includes('--safe-gpu') || process.env.PET_SAFE_GPU === '1') {
 }
 // 显卡不可用时允许 SwiftShader 兜底，避免 Live2D 直接黑屏
 app.commandLine.appendSwitch('enable-unsafe-swiftshader')
+// 壁纸窗口被桌面图标层遮挡时仍保持渲染与计时器运行
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -116,6 +144,22 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true
+    }
+  },
+  {
+    scheme: 'wallpaper',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true
+    }
+  },
+  {
+    scheme: 'casepet-wallpaper',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true
     }
   }
 ])
@@ -217,6 +261,28 @@ function registerModelProtocol(): void {
           'Content-Type': mimeFor(file),
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-cache'
+        }
+      })
+    } catch {
+      return new Response('Not found', { status: 404 })
+    }
+  })
+}
+
+function registerWallpaperProtocol(): void {
+  protocol.handle('wallpaper', async (request) => {
+    try {
+      const url = new URL(request.url)
+      if (url.host !== 'local') return new Response('Not found', { status: 404 })
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const file = wallpaperPath(id)
+      if (!file) return new Response('Not found', { status: 404 })
+      const data = await fs.readFile(file)
+      return new Response(data as unknown as BodyInit, {
+        headers: {
+          'Content-Type': mimeFor(file),
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=86400'
         }
       })
     } catch {
@@ -698,10 +764,12 @@ function setAutoLaunch(enabled: boolean): boolean {
   return autoLaunchEnabled()
 }
 
-async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {  const wallpaper = listWallpapers().find((item) => item.id === id)
+async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {
+  const wallpaper = listWallpapers().find((item) => item.id === id)
   if (!wallpaper) return { ok: false, error: '壁纸不存在' }
   try {
     await setSystemWallpaper(wallpaper.path)
+    await rememberStaticWallpaper(id)
     return { ok: true }
   } catch (error) {
     console.error('[wallpaper] 设置失败', error)
@@ -710,7 +778,29 @@ async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {  
 }
 
 function wallpaperList(): WallpaperInfo[] {
-  return listWallpapers().map(({ id, name }) => ({ id, name }))
+  return listWallpapers().map(
+    ({ id, name, groupId, groupName, category, mode, rotationEligible }) => ({
+      id,
+      name,
+      previewUrl: `wallpaper://local/${encodeURIComponent(id)}`,
+      groupId,
+      groupName,
+      category,
+      mode,
+      rotationEligible
+    })
+  )
+}
+
+/** 重新扫描壁纸库并返回渲染层需要的完整快照。 */
+async function reloadWallpaperSnapshot(): Promise<WallpaperLibrarySnapshot> {
+  reloadWallpaperLibrary()
+  const { missing } = await refreshDynamicWallpaperAfterLibraryChange()
+  return {
+    list: wallpaperList(),
+    registry: wallpaperRegistry(),
+    missing
+  }
 }
 
 function openImporter(
@@ -752,14 +842,15 @@ async function runLocalImport(
   const pet = petById(petId)
   if (!pet) return { ok: false, error: '桌宠不存在' }
   try {
-    const info = await runImport(() => importLocalModel(source, sendProgress))
+    const imported = await runImport(() => importLocalModels(source, sendProgress))
+    const info = imported[0]
     pet.config.modelId = info.id
     await saveConfig(config)
     models = await listModels()
     refreshTray()
     broadcast('models:updated', models)
     sendToPet(pet.id, 'pet:load', info)
-    return { ok: true, meta: info }
+    return { ok: true, meta: info, imported }
   } catch (error) {
     return { ok: false, error: errorText(error) }
   }
@@ -2051,6 +2142,12 @@ function registerIpc(): void {
 
   ipcMain.handle('wallpaper:list', async (): Promise<WallpaperInfo[]> => wallpaperList())
 
+  ipcMain.handle('wallpaper:registry', async () => wallpaperRegistry())
+
+  ipcMain.handle('wallpaper:reload', async (): Promise<WallpaperLibrarySnapshot> => {
+    return reloadWallpaperSnapshot()
+  })
+
   ipcMain.handle(
     'wallpaper:apply',
     async (_event, id: unknown): Promise<WallpaperApplyResult> => {
@@ -2062,6 +2159,18 @@ function registerIpc(): void {
   ipcMain.handle('wallpaper:open-gallery', async (): Promise<void> => {
     await shell.openExternal(WALLPAPER_GALLERY_URL)
   })
+
+  ipcMain.handle('dynamic-wallpaper:get-state', async () => getDynamicWallpaperState())
+  ipcMain.handle('dynamic-wallpaper:save-config', async (_event, value: unknown) => {
+    return saveDynamicWallpaperConfig(value)
+  })
+  ipcMain.handle('dynamic-wallpaper:apply', async () => applyDynamicWallpaper())
+  ipcMain.handle('dynamic-wallpaper:stop', async () => stopDynamicWallpaper())
+  ipcMain.handle('dynamic-wallpaper:restore-static', async () => restoreStaticWallpaper())
+  ipcMain.handle('dynamic-wallpaper:preview', async () => openDynamicWallpaperPreview())
+  ipcMain.handle('dynamic-wallpaper:open-export', async () =>
+    openDynamicWallpaperExportFolder()
+  )
 
   ipcMain.handle(
     'settings:set-performance-mode',
@@ -2398,6 +2507,7 @@ async function bootstrap(): Promise<void> {
   models = await listModels()
 
   registerModelProtocol()
+  registerWallpaperProtocol()
   registerIpc()
 
   for (const petConfig of config.pets) {
@@ -2416,6 +2526,8 @@ async function bootstrap(): Promise<void> {
   refreshTray()
   scheduleAllAutoPlay()
   await saveConfig(config)
+  // 上次处于启用状态时恢复内置壁纸宿主；失败只记录日志，不阻塞桌宠启动
+  void resumeDynamicWallpaper()
 }
 
 const testUserData = process.env.PET_TEST_USER_DATA
@@ -2437,6 +2549,8 @@ if (!gotLock) {
   app.on('before-quit', () => {
     quitting = true
     clearAllAutoPlayTimers()
+    stopWallpaperLibraryWatch()
+    void shutdownDynamicWallpaper()
   })
 
   app.on('window-all-closed', () => {
@@ -2444,6 +2558,12 @@ if (!gotLock) {
   })
 
   app.whenReady().then(() => {
+    // userData/wallpapers 变化后自动重新扫描，并把新快照推给已打开的主题面板。
+    startWallpaperLibraryWatch(() => {
+      void reloadWallpaperSnapshot()
+        .then((snapshot) => broadcast('wallpaper:library-changed', snapshot))
+        .catch((error) => console.warn('[wallpaper] 推送壁纸库更新失败', error))
+    })
     void bootstrap().catch((error) => {
       console.error('[pet] bootstrap failed', error)
     })
