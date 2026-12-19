@@ -78,7 +78,7 @@ import {
 import {
   importLocalBatchFiles,
   importLocalBatchFolder,
-  importLocalModel,
+  importLocalModels,
   importRemoteModel
 } from './importer'
 import {
@@ -818,14 +818,15 @@ async function runLocalImport(
   const pet = petById(petId)
   if (!pet) return { ok: false, error: '桌宠不存在' }
   try {
-    const info = await runImport(() => importLocalModel(source, sendProgress))
+    const imported = await runImport(() => importLocalModels(source, sendProgress))
+    const info = imported[0]
     pet.config.modelId = info.id
     await saveConfig(config)
     models = await listModels()
     refreshTray()
     broadcast('models:updated', models)
     sendToPet(pet.id, 'pet:load', info)
-    return { ok: true, meta: info }
+    return { ok: true, meta: info, imported }
   } catch (error) {
     return { ok: false, error: errorText(error) }
   }
