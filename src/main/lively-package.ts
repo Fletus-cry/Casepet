@@ -1,18 +1,23 @@
 import { promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import {
-  findWallpaper,
+  BUILTIN_WALLPAPER_REGISTRY,
+  findWallpaperImage,
   minutesInTimezone,
   resolveWallpaperIdAt,
   standaloneWallpaperId,
-  type DynamicWallpaperConfig
+  staticGroupImages,
+  type DynamicWallpaperConfig,
+  type WallpaperRegistry
 } from '../shared/wallpapers'
 
 export interface BuildLivelyPackageOptions {
   config: DynamicWallpaperConfig
   outputDir: string
   templateDir: string
-  wallpaperDir: string
+  // 将图片 id 解析为主进程可访问的绝对路径；由调用方注入，保持本模块可单测。
+  resolveImagePath: (id: string) => string | null
+  registry?: WallpaperRegistry
   generatedAt?: Date
 }
 
@@ -20,7 +25,7 @@ export interface LivelyBrowserSlot {
   id: string
   label: string
   time: string
-  wallpaperId: string
+  image: string
   src: string
 }
 
@@ -47,23 +52,30 @@ export interface BuiltLivelyPackage {
 
 const IMAGE_DIR = 'assets/images'
 
-function imageSrc(file: string): string {
-  return `${IMAGE_DIR}/${file}`
+function imageOutputName(id: string, file: string, used: Set<string>): string {
+  const original = basename(file)
+  if (!used.has(original)) return original
+  return `${id}${extname(file) || extname(original)}`
 }
 
 export function createBrowserConfig(
   config: DynamicWallpaperConfig,
-  generatedAt: Date
+  generatedAt: Date,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
 ): LivelyBrowserConfig {
   const standalone = standaloneWallpaperId(config.standaloneMode)
   const referenced = new Set<string>()
-  for (const slot of config.slots) referenced.add(slot.wallpaperId)
+  for (const slot of config.slots) referenced.add(slot.image)
   if (standalone) referenced.add(standalone)
 
   const images: Record<string, string> = {}
+  const usedNames = new Set<string>()
   for (const id of referenced) {
-    const item = findWallpaper(id)
-    if (item) images[id] = imageSrc(item.file)
+    const image = findWallpaperImage(registry, id)
+    if (!image) continue
+    const name = imageOutputName(id, image.file, usedNames)
+    usedNames.add(name)
+    images[id] = `${IMAGE_DIR}/${name}`
   }
 
   return {
@@ -77,8 +89,8 @@ export function createBrowserConfig(
       id: slot.id,
       label: slot.label,
       time: slot.time,
-      wallpaperId: slot.wallpaperId,
-      src: images[slot.wallpaperId] ?? ''
+      image: slot.image,
+      src: images[slot.image] ?? ''
     })),
     images
   }
@@ -105,7 +117,12 @@ function buildLivelyInfo(
   }
 }
 
-function buildLivelyProperties(config: DynamicWallpaperConfig): unknown[] {
+/** LivelyProperties 按实际 N 个时段生成时间输入，不再固定四条。 */
+function buildLivelyProperties(
+  config: DynamicWallpaperConfig,
+  registry: WallpaperRegistry
+): unknown[] {
+  const staticIds = staticGroupImages(registry).map((image) => image.id)
   return [
     {
       name: 'transitionSeconds',
@@ -122,9 +139,15 @@ function buildLivelyProperties(config: DynamicWallpaperConfig): unknown[] {
       type: 'textbox',
       value: config.timezone
     },
+    ...config.slots.map((slot, index) => ({
+      name: `slotTime_${slot.id}`,
+      text: `时段 ${index + 1}「${slot.label}」时间 (HH:MM)`,
+      type: 'textbox',
+      value: slot.time
+    })),
     {
       name: 'standalone',
-      text: '独立图静态模式（off / spinning-wheel-1 / spinning-wheel-2）',
+      text: `独立图静态模式（off / ${staticIds.join(' / ') || '无可用静态图'}）`,
       type: 'textbox',
       value: config.standaloneMode
     }
@@ -143,7 +166,8 @@ async function pathExists(path: string): Promise<boolean> {
 export async function buildLivelyPackage(
   options: BuildLivelyPackageOptions
 ): Promise<BuiltLivelyPackage> {
-  const { config, outputDir, templateDir, wallpaperDir } = options
+  const { config, outputDir, templateDir, resolveImagePath } = options
+  const registry = options.registry ?? BUILTIN_WALLPAPER_REGISTRY
   const generatedAt = options.generatedAt ?? new Date()
 
   const templateIndex = join(templateDir, 'index.html')
@@ -156,23 +180,23 @@ export async function buildLivelyPackage(
   await fs.mkdir(outputDir, { recursive: true })
   await fs.cp(templateDir, outputDir, { recursive: true })
 
-  const browser = createBrowserConfig(config, generatedAt)
+  const browser = createBrowserConfig(config, generatedAt, registry)
   const previewWallpaperId = resolveWallpaperIdAt(
     config,
-    minutesInTimezone(generatedAt, config.timezone)
+    minutesInTimezone(generatedAt, config.timezone),
+    registry
   )
 
   const imageDir = join(outputDir, IMAGE_DIR)
   await fs.mkdir(imageDir, { recursive: true })
   const referencedWallpaperIds: string[] = []
-  for (const id of Object.keys(browser.images)) {
-    const item = findWallpaper(id)
-    if (!item) continue
-    const source = join(wallpaperDir, item.file)
-    if (!(await pathExists(source))) {
-      throw new Error(`壁纸图片缺失：${source}`)
+  for (const [id, relative] of Object.entries(browser.images)) {
+    if (!findWallpaperImage(registry, id)) continue
+    const source = resolveImagePath(id)
+    if (!source || !(await pathExists(source))) {
+      throw new Error(`壁纸图片缺失：${source ?? id}`)
     }
-    await fs.copyFile(source, join(imageDir, item.file))
+    await fs.copyFile(source, join(outputDir, relative))
     referencedWallpaperIds.push(id)
   }
 
@@ -187,7 +211,7 @@ export async function buildLivelyPackage(
   const propertiesPath = join(outputDir, 'LivelyProperties.json')
   await fs.writeFile(
     propertiesPath,
-    `${JSON.stringify(buildLivelyProperties(config), null, 2)}\n`,
+    `${JSON.stringify(buildLivelyProperties(config, registry), null, 2)}\n`,
     'utf8'
   )
 

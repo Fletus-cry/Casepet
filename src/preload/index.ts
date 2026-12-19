@@ -2,7 +2,8 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   DynamicWallpaperActionResult,
   DynamicWallpaperConfig,
-  DynamicWallpaperState
+  DynamicWallpaperState,
+  WallpaperRegistry
 } from '../shared/wallpapers'
 import type {
   AutoPlayState,
@@ -92,6 +93,8 @@ const api = {
     ipcRenderer.invoke('model:select', petId, id) as Promise<void>,
   listWallpapers: (): Promise<WallpaperInfo[]> =>
     ipcRenderer.invoke('wallpaper:list') as Promise<WallpaperInfo[]>,
+  getWallpaperRegistry: (): Promise<WallpaperRegistry> =>
+    ipcRenderer.invoke('wallpaper:registry') as Promise<WallpaperRegistry>,
   applyWallpaper: (id: string): Promise<WallpaperApplyResult> =>
     ipcRenderer.invoke('wallpaper:apply', id) as Promise<WallpaperApplyResult>,
   openWallpaperGallery: (): Promise<void> =>

@@ -1,64 +1,58 @@
 // 壁纸目录、动态时间表与内部壁纸宿主共用的纯数据模型。
 // 本文件不能依赖 Electron 或 Node，渲染进程、主进程与单测都会引用。
 
-export type WallpaperScene = 'wave' | 'garden' | 'standalone'
+import builtinWallpaperManifest from '../../resources/wallpapers/manifest.json'
+import {
+  MAX_WALLPAPER_SLOTS,
+  MINUTES_PER_DAY,
+  SECONDS_PER_DAY,
+  createWallpaperRegistry,
+  defaultSlotsForRegistry,
+  defaultStaticWallpaperId,
+  findWallpaperImage,
+  firstTimeGroup,
+  formatClockTime,
+  parseClockTime,
+  type WallpaperImage,
+  type WallpaperRegistry,
+  type WallpaperSlot
+} from './wallpaper-manifest'
 
-export interface WallpaperCatalogItem {
-  id: string
-  name: string
-  file: string
-  scene: WallpaperScene
-  // 独立图只用于静态模式，不参与每日轮换
-  rotationEligible: boolean
-}
+export {
+  MAX_WALLPAPER_SLOTS,
+  MINUTES_PER_DAY,
+  SECONDS_PER_DAY,
+  createWallpaperRegistry,
+  defaultSlotsForRegistry,
+  defaultStaticWallpaperId,
+  findWallpaperImage,
+  formatClockTime,
+  mergeWallpaperRegistries,
+  parseClockTime,
+  timeGroupImages,
+  staticGroupImages
+} from './wallpaper-manifest'
+export type {
+  WallpaperGroupMode,
+  WallpaperGroupPreset,
+  WallpaperImage,
+  WallpaperManifestInput,
+  WallpaperRegistry,
+  WallpaperSlot
+} from './wallpaper-manifest'
 
-export const WALLPAPER_CATALOG: readonly WallpaperCatalogItem[] = [
-  { id: 'wave-morning', name: '浪潮之初 · 清晨', file: '01-wave-morning.png', scene: 'wave', rotationEligible: true },
-  { id: 'wave-dusk', name: '浪潮之初 · 黄昏', file: '02-wave-dusk.png', scene: 'wave', rotationEligible: true },
-  { id: 'wave-night', name: '浪潮之初 · 夜晚', file: '03-wave-night.png', scene: 'wave', rotationEligible: true },
-  { id: 'wave-rain', name: '浪潮之初 · 阴雨', file: '04-wave-rain.png', scene: 'wave', rotationEligible: true },
-  { id: 'garden-morning', name: '信风花园 · 清晨', file: '05-garden-morning.png', scene: 'garden', rotationEligible: true },
-  { id: 'garden-day', name: '信风花园 · 白天', file: '06-garden-day.png', scene: 'garden', rotationEligible: true },
-  { id: 'garden-dusk', name: '信风花园 · 黄昏', file: '07-garden-dusk.png', scene: 'garden', rotationEligible: true },
-  { id: 'garden-night', name: '信风花园 · 夜晚', file: '08-garden-night.png', scene: 'garden', rotationEligible: true },
-  { id: 'spinning-wheel-1', name: '湖中纺车 · 一', file: '09-spinning-wheel-1.png', scene: 'standalone', rotationEligible: false },
-  { id: 'spinning-wheel-2', name: '湖中纺车 · 二', file: '10-spinning-wheel-2.png', scene: 'standalone', rotationEligible: false }
-]
-
-export const WALLPAPER_SCENE_LABELS: Record<WallpaperScene, string> = {
-  wave: '浪潮之初',
-  garden: '信风花园',
-  standalone: '独立图 · 静态'
-}
+// 内置 manifest 是内置壁纸的唯一事实来源；扩展包由主进程扫描目录后合并。
+export const BUILTIN_WALLPAPER_REGISTRY: WallpaperRegistry = createWallpaperRegistry([
+  { manifest: builtinWallpaperManifest }
+])
 
 export const DEFAULT_STATIC_WALLPAPER_ID = 'wave-morning'
 
-export type WallpaperTimeSlotId = 'morning' | 'day' | 'dusk' | 'night'
+// 不再有固定的 morning/day/dusk/night 之类 id；任何字符串 id 都合法。
+export type WallpaperSlotId = string
 
-export interface WallpaperTimeSlot {
-  id: WallpaperTimeSlotId
-  label: string
-  // HH:MM，本地时间（或配置时区）
-  time: string
-  wallpaperId: string
-}
+export type StandaloneWallpaperMode = 'off' | string
 
-export const WALLPAPER_SLOT_IDS: readonly WallpaperTimeSlotId[] = [
-  'morning',
-  'day',
-  'dusk',
-  'night'
-]
-
-export const STANDALONE_WALLPAPER_IDS = [
-  'spinning-wheel-1',
-  'spinning-wheel-2'
-] as const
-
-export type StandaloneWallpaperMode = 'off' | (typeof STANDALONE_WALLPAPER_IDS)[number]
-
-export const MINUTES_PER_DAY = 24 * 60
-export const SECONDS_PER_DAY = MINUTES_PER_DAY * 60
 export const TRANSITION_MIN_MS = 0
 export const TRANSITION_MAX_MS = 15000
 export const DEFAULT_TRANSITION_MS = 4000
@@ -78,63 +72,55 @@ export interface DynamicWallpaperConfig {
   transitionMs: number
   // 'system' 或 IANA 时区
   timezone: string
-  // 固定四个时段，按时间升序存储
-  slots: WallpaperTimeSlot[]
+  // 任意长度（1..MAX_WALLPAPER_SLOTS），按时间升序存储
+  slots: WallpaperSlot[]
   // 独立图静态模式，开启后不参与每日轮换
   standaloneMode: StandaloneWallpaperMode
 }
 
-const DEFAULT_SLOTS: readonly WallpaperTimeSlot[] = [
-  { id: 'morning', label: '清晨', time: '05:30', wallpaperId: 'wave-morning' },
-  // 04 阴雨暂映射为白天，可在 UI 或配置文件中改为任意轮换图片
-  { id: 'day', label: '白天', time: '11:00', wallpaperId: 'wave-rain' },
-  { id: 'dusk', label: '黄昏', time: '17:30', wallpaperId: 'wave-dusk' },
-  { id: 'night', label: '夜晚', time: '20:30', wallpaperId: 'wave-night' }
-]
+function defaultImageId(registry: WallpaperRegistry): string {
+  const group = firstTimeGroup(registry)
+  return group?.slots[0]?.image ?? registry.images[0]?.id ?? ''
+}
 
-export function createDefaultDynamicWallpaper(): DynamicWallpaperConfig {
+export function createDefaultDynamicWallpaper(
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): DynamicWallpaperConfig {
   return {
     enabled: false,
     transitionMs: DEFAULT_TRANSITION_MS,
     timezone: 'system',
     standaloneMode: 'off',
-    slots: DEFAULT_SLOTS.map((slot) => ({ ...slot }))
+    slots: defaultSlotsForRegistry(registry)
   }
 }
 
 export const DEFAULT_DYNAMIC_WALLPAPER: DynamicWallpaperConfig = createDefaultDynamicWallpaper()
 
-export function findWallpaper(id: string): WallpaperCatalogItem | undefined {
-  return WALLPAPER_CATALOG.find((item) => item.id === id)
+export function findWallpaper(
+  id: string,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): WallpaperImage | undefined {
+  return findWallpaperImage(registry, id)
 }
 
-export function isRotationWallpaper(id: string): boolean {
-  return findWallpaper(id)?.rotationEligible === true
+export function isRotationWallpaper(
+  id: string,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): boolean {
+  return findWallpaperImage(registry, id)?.rotationEligible === true
 }
 
-export function isStandaloneWallpaper(id: string): boolean {
-  return (STANDALONE_WALLPAPER_IDS as readonly string[]).includes(id)
+export function isStandaloneWallpaper(
+  id: string,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): boolean {
+  const image = findWallpaperImage(registry, id)
+  return image ? !image.rotationEligible : false
 }
 
 export function standaloneWallpaperId(mode: StandaloneWallpaperMode): string | null {
   return mode === 'off' ? null : mode
-}
-
-export function parseClockTime(value: string): number | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim())
-  if (!match) return null
-  const hours = Number(match[1])
-  const minutes = Number(match[2])
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null
-  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
-  return hours * 60 + minutes
-}
-
-export function formatClockTime(minutes: number): string {
-  const safe = ((Math.round(minutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
-  const hours = Math.floor(safe / 60)
-  const rest = safe % 60
-  return `${String(hours).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
 }
 
 export function isValidTimezone(timezone: string): boolean {
@@ -153,106 +139,183 @@ function clampTransition(value: unknown, fallback: number): number {
   return Math.min(TRANSITION_MAX_MS, Math.max(TRANSITION_MIN_MS, Math.round(value)))
 }
 
-export function normalizeDynamicWallpaper(value: unknown): DynamicWallpaperConfig {
-  const defaults = createDefaultDynamicWallpaper()
+function uniqueSlotId(base: string, used: Set<string>, index: number): string {
+  const fallback = base || `slot-${index + 1}`
+  if (!used.has(fallback)) {
+    used.add(fallback)
+    return fallback
+  }
+  let suffix = 2
+  while (used.has(`${fallback}-${suffix}`)) suffix += 1
+  const id = `${fallback}-${suffix}`
+  used.add(id)
+  return id
+}
+
+/**
+ * 归一化任意长度的时段配置：
+ * - 兼容旧版 `wallpaperId` 字段与四个固定 id，但不要求数量；
+ * - 乱序输入会按时间排序，重复时间保留并保持稳定顺序；
+ * - 非法时间尽量用默认时段顺延，无法修正的时段才会被跳过。
+ */
+export function normalizeDynamicWallpaper(
+  value: unknown,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): DynamicWallpaperConfig {
+  const defaults = createDefaultDynamicWallpaper(registry)
   if (!value || typeof value !== 'object') return defaults
-  const source = value as Partial<DynamicWallpaperConfig>
-  const result: DynamicWallpaperConfig = {
+  const source = value as {
+    enabled?: unknown
+    transitionMs?: unknown
+    timezone?: unknown
+    standaloneMode?: unknown
+    slots?: unknown
+  }
+  const fallbackImage = defaultImageId(registry)
+  const standaloneCandidate =
+    typeof source.standaloneMode === 'string' ? source.standaloneMode.trim() : ''
+  const standaloneMode: StandaloneWallpaperMode =
+    standaloneCandidate && findWallpaperImage(registry, standaloneCandidate)
+      ? standaloneCandidate
+      : 'off'
+
+  const rawSlots = Array.isArray(source.slots)
+    ? source.slots.filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item && typeof item === 'object')
+      )
+    : []
+  if (!rawSlots.length) {
+    return {
+      enabled: source.enabled === true,
+      transitionMs: clampTransition(source.transitionMs, defaults.transitionMs),
+      timezone:
+        typeof source.timezone === 'string' && isValidTimezone(source.timezone)
+          ? source.timezone
+          : defaults.timezone,
+      standaloneMode,
+      slots: defaults.slots
+    }
+  }
+
+  const limited = rawSlots.slice(0, MAX_WALLPAPER_SLOTS)
+  const usedIds = new Set<string>()
+  const slots: WallpaperSlot[] = []
+
+  for (const [index, candidate] of limited.entries()) {
+    const rawTime = typeof candidate.time === 'string' ? candidate.time : ''
+    let minutes = parseClockTime(rawTime)
+    if (minutes == null) {
+      const fallbackTime = defaults.slots[index]?.time
+      minutes =
+        parseClockTime(fallbackTime ?? '') ??
+        Math.round((index * MINUTES_PER_DAY) / Math.max(limited.length, 1))
+    }
+    // 旧配置使用 wallpaperId；新配置使用 image。
+    const rawImage =
+      typeof candidate.image === 'string'
+        ? candidate.image
+        : typeof candidate.wallpaperId === 'string'
+          ? candidate.wallpaperId
+          : ''
+    const image =
+      rawImage && findWallpaperImage(registry, rawImage) ? rawImage : fallbackImage
+    const label =
+      typeof candidate.label === 'string' && candidate.label.trim()
+        ? candidate.label.trim().slice(0, 24)
+        : (defaults.slots[index]?.label ?? `时段 ${index + 1}`)
+    const rawId =
+      typeof candidate.id === 'string' && candidate.id.trim()
+        ? candidate.id.trim().slice(0, 64)
+        : ''
+    const id = uniqueSlotId(rawId, usedIds, index)
+
+    slots.push({
+      id,
+      label,
+      time: formatClockTime(minutes),
+      image
+    })
+  }
+
+  if (!slots.length) return defaults
+
+  // Array.prototype.sort 在现代 V8 中稳定；重复时间按原顺序保留，
+  // 解析时同一分钟由靠后的节点生效。
+  slots.sort((a, b) => slotMinutes(a) - slotMinutes(b))
+
+  return {
     enabled: source.enabled === true,
     transitionMs: clampTransition(source.transitionMs, defaults.transitionMs),
     timezone:
       typeof source.timezone === 'string' && isValidTimezone(source.timezone)
         ? source.timezone
         : defaults.timezone,
-    standaloneMode: (STANDALONE_WALLPAPER_IDS as readonly string[]).includes(
-      source.standaloneMode as string
-    )
-      ? (source.standaloneMode as StandaloneWallpaperMode)
-      : 'off',
-    slots: []
+    standaloneMode,
+    slots
   }
-
-  const rawSlots = Array.isArray(source.slots)
-    ? (source.slots as unknown[]).filter(
-        (item): item is Partial<WallpaperTimeSlot> =>
-          Boolean(item && typeof item === 'object')
-      )
-    : []
-  const usedTimes = new Set<number>()
-
-  for (const [index, id] of WALLPAPER_SLOT_IDS.entries()) {
-    const fallback = defaults.slots[index]
-    const byId = rawSlots.find((item) => item.id === id)
-    const byIndex = rawSlots[index] && !rawSlots[index].id ? rawSlots[index] : undefined
-    const candidate = byId ?? byIndex ?? {}
-    let minutes = typeof candidate.time === 'string' ? parseClockTime(candidate.time) : null
-    if (minutes == null || usedTimes.has(minutes)) {
-      minutes = parseClockTime(fallback.time) as number
-    }
-    // 多个时段被改成同一时间时，从默认时间起顺延，保证时间轴节点唯一
-    let guard = 0
-    while (usedTimes.has(minutes) && guard < MINUTES_PER_DAY) {
-      minutes = (minutes + 1) % MINUTES_PER_DAY
-      guard += 1
-    }
-    usedTimes.add(minutes)
-
-    const wallpaperId =
-      typeof candidate.wallpaperId === 'string' && isRotationWallpaper(candidate.wallpaperId)
-        ? candidate.wallpaperId
-        : fallback.wallpaperId
-    const label =
-      typeof candidate.label === 'string' && candidate.label.trim()
-        ? candidate.label.trim().slice(0, 12)
-        : fallback.label
-
-    result.slots.push({
-      id,
-      label,
-      time: formatClockTime(minutes),
-      wallpaperId
-    })
-  }
-
-  result.slots.sort(
-    (a, b) => (parseClockTime(a.time) ?? 0) - (parseClockTime(b.time) ?? 0)
-  )
-  return result
 }
 
-export function slotMinutes(slot: WallpaperTimeSlot): number {
+export function slotMinutes(slot: WallpaperSlot): number {
   return parseClockTime(slot.time) ?? 0
 }
 
-export function resolveSlotIndex(slots: readonly WallpaperTimeSlot[], minutes: number): number {
+/**
+ * 找到当前分钟对应的时段：
+ * - 支持乱序输入（不依赖数组已排序）；
+ * - 早于第一个节点时回绕到前一天最后一个时段（跨夜）；
+ * - 同一分钟有多个节点时，数组中靠后的节点生效。
+ */
+export function resolveSlotIndex(slots: readonly WallpaperSlot[], minutes: number): number {
   if (!slots.length) return 0
   let active = -1
+  let activeMinutes = -1
   for (const [index, slot] of slots.entries()) {
-    if (minutes >= slotMinutes(slot)) active = index
+    const value = slotMinutes(slot)
+    if (value <= minutes && value >= activeMinutes) {
+      active = index
+      activeMinutes = value
+    }
   }
-  // 早于第一个节点时，沿用前一天最后一个时段（例如凌晨仍显示夜晚）
-  return active === -1 ? slots.length - 1 : active
+  if (active !== -1) return active
+
+  // 跨夜：凌晨时沿用前一天时间最晚的时段。
+  let latest = -1
+  let latestIndex = 0
+  for (const [index, slot] of slots.entries()) {
+    const value = slotMinutes(slot)
+    if (value >= latest) {
+      latest = value
+      latestIndex = index
+    }
+  }
+  return latestIndex
 }
 
 export function resolveSlot(
-  slots: readonly WallpaperTimeSlot[],
+  slots: readonly WallpaperSlot[],
   minutes: number
-): WallpaperTimeSlot | null {
+): WallpaperSlot | null {
   if (!slots.length) return null
   return slots[resolveSlotIndex(slots, minutes)] ?? null
 }
 
 export function resolveWallpaperIdAt(
   config: DynamicWallpaperConfig,
-  minutes: number
+  minutes: number,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
 ): string {
   const standalone = standaloneWallpaperId(config.standaloneMode)
   if (standalone) return standalone
-  return resolveSlot(config.slots, minutes)?.wallpaperId ?? DEFAULT_STATIC_WALLPAPER_ID
+  return (
+    resolveSlot(config.slots, minutes)?.image ??
+    defaultStaticWallpaperId(registry) ??
+    DEFAULT_STATIC_WALLPAPER_ID
+  )
 }
 
 export function millisecondsUntilNextSlot(
-  slots: readonly WallpaperTimeSlot[],
+  slots: readonly WallpaperSlot[],
   secondsIntoDay: number
 ): number {
   if (!slots.length) return SECONDS_PER_DAY * 1000
@@ -296,10 +359,12 @@ export interface DynamicWallpaperSettings {
   lastAppliedAt: number | null
 }
 
-export function createDefaultDynamicWallpaperSettings(): DynamicWallpaperSettings {
+export function createDefaultDynamicWallpaperSettings(
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): DynamicWallpaperSettings {
   return {
     version: 1,
-    dynamic: createDefaultDynamicWallpaper(),
+    dynamic: createDefaultDynamicWallpaper(registry),
     lastStaticWallpaperId: null,
     lastAppliedAt: null
   }

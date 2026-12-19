@@ -76,6 +76,16 @@
     return (Number(match[1]) % 24) * 60 + (Number(match[2]) % 60)
   }
 
+  // 供 Lively 属性面板动态修改任意时段的时间。
+  function normalizeTimeText(value) {
+    var match = /^(\d{1,2}):(\d{2})$/.exec(String(value || '').trim())
+    if (!match) return ''
+    var hours = Number(match[1])
+    var minutes = Number(match[2])
+    if (hours > 23 || minutes > 59) return ''
+    return pad(hours) + ':' + pad(minutes)
+  }
+
   var timeFormatter = null
   function timeFormatterForZone() {
     if (timeFormatter) return timeFormatter
@@ -331,7 +341,7 @@
   })
   if (standaloneSrc) preload(standaloneSrc)
 
-  // Lively 自定义属性回调（若宿主调用则同步过渡时长）
+  // Lively 自定义属性回调（若宿主调用则同步过渡时长、时区、任意时段与静态模式）
   window.LivelyPropertyListener = function (name, value) {
     if (name === 'transitionSeconds') {
       var seconds = Number(value)
@@ -341,6 +351,30 @@
       config.timezone = value
       timeFormatter = null
       update(false)
+    }
+    if (name === 'standalone' && typeof value === 'string') {
+      var nextMode = value.trim() || 'off'
+      standaloneMode = nextMode
+      standaloneSrc =
+        nextMode !== 'off' &&
+        config.images &&
+        typeof config.images[nextMode] === 'string'
+          ? config.images[nextMode]
+          : ''
+      if (standaloneSrc) preload(standaloneSrc)
+      update(false)
+    }
+    var slotTimeMatch = /^slotTime_(.+)$/.exec(name)
+    if (slotTimeMatch) {
+      var slot = resolveSlot(slotTimeMatch[1])
+      var nextTime = normalizeTimeText(value)
+      if (slot && nextTime && slot.time !== nextTime) {
+        slot.time = nextTime
+        slots.sort(function (a, b) {
+          return slotMinutes(a) - slotMinutes(b)
+        })
+        update(false)
+      }
     }
   }
 
@@ -353,6 +387,7 @@
         timeText: currentTimeText,
         simulated: simulated,
         standalone: Boolean(standaloneSrc),
+        slotCount: slots.length,
         timezone: config.timezone
       }
     },

@@ -1,7 +1,8 @@
 import type {
   DynamicWallpaperActionResult,
   DynamicWallpaperConfig,
-  DynamicWallpaperState
+  DynamicWallpaperState,
+  WallpaperRegistry
 } from './wallpapers'
 
 export type ModelKind = 'live2d' | 'spine' | 'image'
@@ -190,6 +191,11 @@ export interface WallpaperInfo {
   name: string
   // 渲染进程缩略图地址（wallpaper://local/<id>）
   previewUrl: string
+  groupId: string
+  groupName: string
+  category: string
+  mode: 'time' | 'static'
+  rotationEligible: boolean
 }
 
 export interface WallpaperApplyResult {
@@ -254,6 +260,7 @@ export interface PetAPI {
   exportModels(ids: string[]): Promise<BatchExportResult>
   selectModel(id: string): Promise<void>
   listWallpapers(): Promise<WallpaperInfo[]>
+  getWallpaperRegistry(): Promise<WallpaperRegistry>
   applyWallpaper(id: string): Promise<WallpaperApplyResult>
   openWallpaperGallery(): Promise<void>
   getDynamicWallpaperState(): Promise<DynamicWallpaperState>

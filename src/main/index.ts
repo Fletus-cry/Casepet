@@ -73,6 +73,7 @@ import {
   listWallpapers,
   setSystemWallpaper,
   wallpaperPath,
+  wallpaperRegistry,
   WALLPAPER_GALLERY_URL
 } from './wallpaper'
 import {
@@ -772,11 +773,18 @@ async function applyWallpaperById(id: string): Promise<WallpaperApplyResult> {
 }
 
 function wallpaperList(): WallpaperInfo[] {
-  return listWallpapers().map(({ id, name }) => ({
-    id,
-    name,
-    previewUrl: `wallpaper://local/${encodeURIComponent(id)}`
-  }))
+  return listWallpapers().map(
+    ({ id, name, groupId, groupName, category, mode, rotationEligible }) => ({
+      id,
+      name,
+      previewUrl: `wallpaper://local/${encodeURIComponent(id)}`,
+      groupId,
+      groupName,
+      category,
+      mode,
+      rotationEligible
+    })
+  )
 }
 
 function openImporter(
@@ -2117,6 +2125,8 @@ function registerIpc(): void {
   )
 
   ipcMain.handle('wallpaper:list', async (): Promise<WallpaperInfo[]> => wallpaperList())
+
+  ipcMain.handle('wallpaper:registry', async () => wallpaperRegistry())
 
   ipcMain.handle(
     'wallpaper:apply',

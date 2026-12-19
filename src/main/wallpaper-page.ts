@@ -2,9 +2,11 @@
 // 本文件保持纯函数，方便单测；Electron 相关逻辑在 wallpaper-host.ts。
 
 import {
-  findWallpaper,
+  BUILTIN_WALLPAPER_REGISTRY,
+  findWallpaperImage,
   standaloneWallpaperId,
-  type DynamicWallpaperConfig
+  type DynamicWallpaperConfig,
+  type WallpaperRegistry
 } from '../shared/wallpapers'
 
 export const WALLPAPER_PAGE_SCHEME = 'casepet-wallpaper'
@@ -14,7 +16,8 @@ export interface WallpaperPageSlot {
   id: string
   label: string
   time: string
-  wallpaperId: string
+  // 图片 id，与 config.slots[].image 一致
+  image: string
   src: string
 }
 
@@ -35,16 +38,17 @@ export function wallpaperImageUrl(id: string): string {
 
 export function createWallpaperPageConfig(
   config: DynamicWallpaperConfig,
-  generatedAt: Date = new Date()
+  generatedAt: Date = new Date(),
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
 ): WallpaperPageConfig {
   const standalone = standaloneWallpaperId(config.standaloneMode)
   const referenced = new Set<string>()
-  for (const slot of config.slots) referenced.add(slot.wallpaperId)
+  for (const slot of config.slots) referenced.add(slot.image)
   if (standalone) referenced.add(standalone)
 
   const images: Record<string, string> = {}
   for (const id of referenced) {
-    if (findWallpaper(id)) images[id] = wallpaperImageUrl(id)
+    if (findWallpaperImage(registry, id)) images[id] = wallpaperImageUrl(id)
   }
 
   return {
@@ -58,15 +62,18 @@ export function createWallpaperPageConfig(
       id: slot.id,
       label: slot.label,
       time: slot.time,
-      wallpaperId: slot.wallpaperId,
-      src: images[slot.wallpaperId] ?? ''
+      image: slot.image,
+      src: images[slot.image] ?? ''
     })),
     images
   }
 }
 
-export function renderWallpaperPageConfigScript(config: DynamicWallpaperConfig): string {
-  const page = createWallpaperPageConfig(config)
+export function renderWallpaperPageConfigScript(
+  config: DynamicWallpaperConfig,
+  registry: WallpaperRegistry = BUILTIN_WALLPAPER_REGISTRY
+): string {
+  const page = createWallpaperPageConfig(config, new Date(), registry)
   return `// 由 Casepet 动态生成，请勿缓存。\nwindow.CASEPET_WALLPAPER_CONFIG = ${JSON.stringify(
     page,
     null,

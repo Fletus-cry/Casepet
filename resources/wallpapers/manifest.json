@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin",
+  "name": "Casepet 内置壁纸",
+  "groups": [
+    {
+      "id": "wave",
+      "name": "浪潮之初",
+      "mode": "time",
+      "slots": [
+        {
+          "id": "wave-morning",
+          "time": "05:30",
+          "label": "清晨",
+          "file": "01-wave-morning.png"
+        },
+        {
+          "id": "wave-rain",
+          "time": "11:00",
+          "label": "白天",
+          "name": "浪潮之初 · 阴雨",
+          "file": "04-wave-rain.png"
+        },
+        {
+          "id": "wave-dusk",
+          "time": "17:30",
+          "label": "黄昏",
+          "file": "02-wave-dusk.png"
+        },
+        {
+          "id": "wave-night",
+          "time": "20:30",
+          "label": "夜晚",
+          "file": "03-wave-night.png"
+        }
+      ]
+    },
+    {
+      "id": "garden",
+      "name": "信风花园",
+      "mode": "time",
+      "slots": [
+        {
+          "id": "garden-morning",
+          "time": "05:30",
+          "label": "清晨",
+          "file": "05-garden-morning.png"
+        },
+        {
+          "id": "garden-day",
+          "time": "11:00",
+          "label": "白天",
+          "file": "06-garden-day.png"
+        },
+        {
+          "id": "garden-dusk",
+          "time": "17:30",
+          "label": "黄昏",
+          "file": "07-garden-dusk.png"
+        },
+        {
+          "id": "garden-night",
+          "time": "20:30",
+          "label": "夜晚",
+          "file": "08-garden-night.png"
+        }
+      ]
+    },
+    {
+      "id": "spinning-wheel-1",
+      "name": "湖中纺车 · 一",
+      "category": "独立图 · 静态",
+      "mode": "static",
+      "slots": [
+        {
+          "id": "spinning-wheel-1",
+          "label": "全天",
+          "file": "09-spinning-wheel-1.png"
+        }
+      ]
+    },
+    {
+      "id": "spinning-wheel-2",
+      "name": "湖中纺车 · 二",
+      "category": "独立图 · 静态",
+      "mode": "static",
+      "slots": [
+        {
+          "id": "spinning-wheel-2",
+          "label": "全天",
+          "file": "10-spinning-wheel-2.png"
+        }
+      ]
+    }
+  ]
+}
