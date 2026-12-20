@@ -17,13 +17,14 @@ import {
   type WallpaperHostStatus
 } from '../shared/wallpapers'
 import { buildLivelyPackage, type BuiltLivelyPackage } from './lively-package'
+import { wallpaperTemplateDir } from './wallpaper-host'
 import {
-  currentWallpaperHostInfo,
-  startWallpaperHost,
-  stopWallpaperHost,
-  updateWallpaperHost,
-  wallpaperTemplateDir
-} from './wallpaper-host'
+  getWallpaperWorkerHostInfo,
+  getWallpaperWorkerStatus,
+  setWallpaperWorkerLoginItem,
+  stopWallpaperWorker,
+  syncWallpaperWorkerConfig
+} from './wallpaper-host-client'
 import { readDynamicWallpaperSettings, writeDynamicWallpaperSettings } from './dynamic-wallpaper-settings'
 import {
   loadWallpaperRegistry,
@@ -79,8 +80,8 @@ async function persistSettings(
   return cachedSettings
 }
 
-function buildStatus(settings: DynamicWallpaperSettings): WallpaperHostStatus {
-  const host = currentWallpaperHostInfo()
+async function buildStatus(settings: DynamicWallpaperSettings): Promise<WallpaperHostStatus> {
+  const host = await getWallpaperWorkerHostInfo()
   return {
     supported: process.platform === 'win32',
     running: host.running,
@@ -96,7 +97,7 @@ export async function getDynamicWallpaperState(): Promise<DynamicWallpaperState>
   const settings = await loadSettings()
   return {
     config: settings.dynamic,
-    status: buildStatus(settings)
+    status: await buildStatus(settings)
   }
 }
 
@@ -107,12 +108,17 @@ export async function saveDynamicWallpaperConfig(
   const registry = loadWallpaperRegistry().registry
   const dynamic: DynamicWallpaperConfig = normalizeDynamicWallpaper(value, registry)
   const next = await persistSettings({ ...settings, dynamic })
-  if (currentWallpaperHostInfo().running) {
-    await updateWallpaperHost(next.dynamic)
+  const worker = await getWallpaperWorkerStatus(800)
+  if (worker?.running) {
+    try {
+      await syncWallpaperWorkerConfig(next.dynamic)
+    } catch (error) {
+      console.warn('[dynamic-wallpaper] 同步壁纸配置失败', error)
+    }
   }
   return {
     config: next.dynamic,
-    status: buildStatus(next)
+    status: await buildStatus(next)
   }
 }
 
@@ -130,61 +136,68 @@ export async function applyDynamicWallpaper(): Promise<DynamicWallpaperActionRes
     return stateError(
       '内置动态壁纸宿主目前仅支持 Windows',
       '当前系统仍可使用面板中的时段预览。',
-      { config: settings.dynamic, status: buildStatus(settings) }
+      { config: settings.dynamic, status: await buildStatus(settings) }
     )
   }
   if (!wallpaperTemplateDir()) {
     return stateError(
       '未找到壁纸页面模板（resources/lively）',
       '请重新安装 Casepet 或检查安装目录是否完整。',
-      { config: settings.dynamic, status: buildStatus(settings) }
+      { config: settings.dynamic, status: await buildStatus(settings) }
     )
   }
 
+  const enabledSettings = await persistSettings({
+    ...settings,
+    dynamic: { ...settings.dynamic, enabled: true }
+  })
   try {
-    await startWallpaperHost(settings.dynamic)
+    await syncWallpaperWorkerConfig(enabledSettings.dynamic)
   } catch (error) {
-    stopWallpaperHost()
+    await stopWallpaperWorker()
+    setWallpaperWorkerLoginItem(false)
     const next = await persistSettings({
-      ...settings,
-      dynamic: { ...settings.dynamic, enabled: false }
+      ...enabledSettings,
+      dynamic: { ...enabledSettings.dynamic, enabled: false }
     })
     return stateError(
       `启用内置动态壁纸失败：${errorText(error)}`,
       '请查看日志中的桌面层探测信息；可尝试重启资源管理器或重新登录 Windows 后重试。',
-      { config: next.dynamic, status: buildStatus(next) }
+      { config: next.dynamic, status: await buildStatus(next) }
     )
   }
 
   const next = await persistSettings({
-    ...settings,
-    dynamic: { ...settings.dynamic, enabled: true },
+    ...enabledSettings,
     lastAppliedAt: Date.now()
   })
+  setWallpaperWorkerLoginItem(true)
   return {
     ok: true,
-    state: { config: next.dynamic, status: buildStatus(next) },
-    hint: '已启用内置动态壁纸；关闭 Casepet 后会恢复系统原静态壁纸。'
+    state: { config: next.dynamic, status: await buildStatus(next) },
+    hint: '已启用内置动态壁纸；关闭 Casepet 后壁纸仍会在后台按时段切换，并随系统登录自动启动。'
   }
 }
 
 export async function stopDynamicWallpaper(): Promise<DynamicWallpaperActionResult> {
   const settings = await loadSettings()
-  stopWallpaperHost()
+  await stopWallpaperWorker()
+  setWallpaperWorkerLoginItem(false)
   const next = await persistSettings({
     ...settings,
     dynamic: { ...settings.dynamic, enabled: false }
   })
   return {
     ok: true,
-    state: { config: next.dynamic, status: buildStatus(next) },
-    hint: '已停止内置动态壁纸；系统原静态壁纸保持不变。'
+    state: { config: next.dynamic, status: await buildStatus(next) },
+    hint: '已停止内置动态壁纸并退出后台宿主；系统原静态壁纸保持不变。'
   }
 }
 
 export async function restoreStaticWallpaper(): Promise<DynamicWallpaperActionResult> {
   const settings = await loadSettings()
-  stopWallpaperHost()
+  await stopWallpaperWorker()
+  setWallpaperWorkerLoginItem(false)
   const registry = loadWallpaperRegistry().registry
   const fallbackId = defaultStaticWallpaperId(registry) || DEFAULT_STATIC_WALLPAPER_ID
   const preferred =
@@ -200,7 +213,7 @@ export async function restoreStaticWallpaper(): Promise<DynamicWallpaperActionRe
     return stateError(
       '未找到可恢复的静态壁纸文件',
       '请确认 resources/wallpapers 完整后重试。',
-      { config: next.dynamic, status: buildStatus(next) }
+      { config: next.dynamic, status: await buildStatus(next) }
     )
   }
 
@@ -214,7 +227,7 @@ export async function restoreStaticWallpaper(): Promise<DynamicWallpaperActionRe
     return stateError(
       `恢复静态壁纸失败：${errorText(error)}`,
       '设置系统壁纸需要 Windows 环境；动态壁纸已停止，原桌面壁纸仍可见。',
-      { config: next.dynamic, status: buildStatus(next) }
+      { config: next.dynamic, status: await buildStatus(next) }
     )
   }
 
@@ -225,7 +238,7 @@ export async function restoreStaticWallpaper(): Promise<DynamicWallpaperActionRe
   })
   return {
     ok: true,
-    state: { config: next.dynamic, status: buildStatus(next) },
+    state: { config: next.dynamic, status: await buildStatus(next) },
     hint: `已恢复静态壁纸「${findWallpaper(preferred, registry)?.name ?? preferred}」。`
   }
 }
@@ -254,14 +267,14 @@ export async function openDynamicWallpaperPreview(): Promise<DynamicWallpaperAct
     return {
       ok: true,
       exportDir: built.outputDir,
-      state: { config: settings.dynamic, status: buildStatus(settings) },
+      state: { config: settings.dynamic, status: await buildStatus(settings) },
       hint: '已用默认浏览器打开预览；可在地址后追加 ?time=18:30&debug=1 模拟时间。'
     }
   } catch (error) {
     return stateError(
       `打开浏览器预览失败：${errorText(error)}`,
       '可先使用面板内的时段预览。',
-      { config: settings.dynamic, status: buildStatus(settings) }
+      { config: settings.dynamic, status: await buildStatus(settings) }
     )
   }
 }
@@ -275,19 +288,19 @@ export async function openDynamicWallpaperExportFolder(): Promise<DynamicWallpap
       return stateError(
         `打开导出目录失败：${message}`,
         '请根据日志中的路径手动打开。',
-        { config: settings.dynamic, status: buildStatus(settings) }
+        { config: settings.dynamic, status: await buildStatus(settings) }
       )
     }
     return {
       ok: true,
       exportDir: built.outputDir,
-      state: { config: settings.dynamic, status: buildStatus(settings) }
+      state: { config: settings.dynamic, status: await buildStatus(settings) }
     }
   } catch (error) {
     return stateError(
       `导出 Lively 包失败：${errorText(error)}`,
       '导出是可选功能，不影响内置动态壁纸。',
-      { config: settings.dynamic, status: buildStatus(settings) }
+      { config: settings.dynamic, status: await buildStatus(settings) }
     )
   }
 }
@@ -297,7 +310,8 @@ export async function openDynamicWallpaperExportFolder(): Promise<DynamicWallpap
  */
 export async function rememberStaticWallpaper(id: string): Promise<void> {
   if (!findWallpaper(id, loadWallpaperRegistry().registry)) return
-  stopWallpaperHost()
+  await stopWallpaperWorker()
+  setWallpaperWorkerLoginItem(false)
   const settings = await loadSettings()
   await persistSettings({
     ...settings,
@@ -307,26 +321,26 @@ export async function rememberStaticWallpaper(id: string): Promise<void> {
 }
 
 /**
- * 应用启动时，如果上次处于启用状态则恢复内置宿主。
+ * 应用启动时，如果上次处于启用状态则恢复或接管已在运行的独立壁纸宿主。
  * 失败只记录日志并停用，不阻塞桌宠启动。
  */
 export async function resumeDynamicWallpaper(): Promise<void> {
   const settings = await loadSettings()
-  if (!settings.dynamic.enabled || process.platform !== 'win32') return
-  if (!wallpaperTemplateDir()) return
+  if (!settings.dynamic.enabled) {
+    setWallpaperWorkerLoginItem(false)
+    return
+  }
+  if (process.platform !== 'win32' || !wallpaperTemplateDir()) return
   try {
-    await startWallpaperHost(settings.dynamic)
+    await syncWallpaperWorkerConfig(settings.dynamic)
+    setWallpaperWorkerLoginItem(true)
   } catch (error) {
     console.error('[dynamic-wallpaper] 恢复动态壁纸失败', error)
-    stopWallpaperHost()
+    await stopWallpaperWorker()
+    setWallpaperWorkerLoginItem(false)
     await persistSettings({
       ...settings,
       dynamic: { ...settings.dynamic, enabled: false }
     })
   }
-}
-
-export async function shutdownDynamicWallpaper(): Promise<void> {
-  // 只销毁壁纸窗口，不改系统壁纸：桌面会回到用户原来的静态壁纸。
-  stopWallpaperHost()
 }

@@ -5,7 +5,6 @@ import type {
   AppConfig,
   AutoPlayState,
   ModelInfo,
-  ModelKind,
   ModelMeta,
   PerformanceMode,
   PetConfig,
@@ -247,53 +246,25 @@ export function petViewConfig(config: AppConfig, pet: PetConfig): PetViewConfig 
   }
 }
 
-function encodeRel(rel: string): string {
-  return rel
-    .split('/')
-    .filter(Boolean)
-    .map(encodeURIComponent)
-    .join('/')
-}
+import { resolveModelInfos, toModelInfo } from './model-links'
 
-function resolveKind(meta: ModelMeta): ModelKind {
-  if (meta.kind === 'spine' || meta.kind === 'live2d' || meta.kind === 'image') return meta.kind
-  if (meta.kind === undefined && /\.(webp|png|jpe?g)$/i.test(meta.modelFile)) return 'image'
-  return /\.skel$/i.test(meta.modelFile) ? 'spine' : 'live2d'
-}
-
-export function toModelInfo(meta: ModelMeta): ModelInfo {
-  const kind = resolveKind(meta)
-  const info: ModelInfo = {
-    ...meta,
-    kind,
-    url: `pet-model://local/${encodeURIComponent(meta.id)}/${encodeRel(meta.modelFile)}`
-  }
-  if (meta.atlasFile) {
-    info.atlasUrl = `pet-model://local/${encodeURIComponent(meta.id)}/${encodeRel(meta.atlasFile)}`
-  }
-  if (meta.thumbnailFile) {
-    info.thumbnailUrl = `pet-model://local/${encodeURIComponent(meta.id)}/${encodeRel(
-      meta.thumbnailFile
-    )}`
-  }
-  return info
-}
+export { toModelInfo }
 
 export async function listModels(): Promise<ModelInfo[]> {
   const root = modelsDir()
   await fs.mkdir(root, { recursive: true })
   const entries = await fs.readdir(root, { withFileTypes: true })
-  const models: ModelInfo[] = []
+  const metas: ModelMeta[] = []
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     try {
       const meta = JSON.parse(
         await fs.readFile(join(root, entry.name, 'meta.json'), 'utf8')
       ) as ModelMeta
-      if (meta.id && meta.modelFile) models.push(toModelInfo(meta))
+      if (meta.id && meta.modelFile) metas.push(meta)
     } catch {
       // 忽略损坏或不完整的模型目录
     }
   }
-  return models.sort((a, b) => b.importedAt - a.importedAt)
+  return resolveModelInfos(metas).sort((a, b) => b.importedAt - a.importedAt)
 }

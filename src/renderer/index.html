@@ -19,7 +19,7 @@
         </header>
         <p class="panel-desc">
           输入在线模型 ID 或 model3.json 资源链接；也可导入本地 Live2D 模型、Spine 文件夹或 ZIP（.skel + .atlas + 贴图）。
-          支持 Casepet-resourse 角色包 ZIP，导入后会展开为 Live2D / Q版 / Spine / 尤提姆 / 立绘等多个条目。
+          支持 Casepet-resourse 角色包 ZIP，导入后会展开为 Live2D / Q版 / Spine / 尤提姆 / 立绘等多个条目；立绘使用同皮肤的 Live2D 动态模型，没有 Live2D 时保留静态图片。
         </p>
         <input id="model-input" type="text" spellcheck="false" placeholder="模型 ID 或 model3.json 链接" />
         <div class="btn-row">
@@ -402,7 +402,8 @@
             </div>
             <p class="theme-hint">
               时段数量不固定，可增删并按任意时间排序；静态组只有 1 张图并全天显示。
-              独立图只作为静态模式，不参与每日轮换。启用后由 Casepet 内置宿主接管桌面壁纸，无需安装 Lively。
+              独立图只作为静态模式，不参与每日轮换。启用后由 Casepet 独立后台宿主接管桌面壁纸，
+              关闭 Casepet 后仍按时段切换，并随系统登录自动启动，无需安装 Lively。
             </p>
           </div>
         </div>

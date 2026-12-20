@@ -1,8 +1,8 @@
-import { app } from 'electron'
+import { app, protocol } from 'electron'
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, promises as fs, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   BUILTIN_WALLPAPER_REGISTRY,
@@ -13,6 +13,37 @@ import {
 } from '../shared/wallpapers'
 
 const execFileAsync = promisify(execFile)
+
+const WALLPAPER_MIME: Record<string, string> = {
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif'
+}
+
+export function registerWallpaperProtocol(): void {
+  protocol.handle('wallpaper', async (request) => {
+    try {
+      const url = new URL(request.url)
+      if (url.host !== 'local') return new Response('Not found', { status: 404 })
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const file = wallpaperPath(id)
+      if (!file) return new Response('Not found', { status: 404 })
+      const data = await fs.readFile(file)
+      return new Response(data as unknown as BodyInit, {
+        headers: {
+          'Content-Type':
+            WALLPAPER_MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=86400'
+        }
+      })
+    } catch {
+      return new Response('Not found', { status: 404 })
+    }
+  })
+}
 
 export interface WallpaperInfo {
   id: string

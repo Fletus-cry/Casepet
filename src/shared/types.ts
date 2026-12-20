@@ -45,6 +45,8 @@ export interface ModelInfo extends ModelMeta {
   url: string
   atlasUrl?: string
   thumbnailUrl?: string
+  // 立绘复用其他条目动态模型时的实际资源目录 ID
+  assetModelId?: string
 }
 
 export interface WindowBounds {

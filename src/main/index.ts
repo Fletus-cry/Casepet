@@ -66,11 +66,13 @@ import {
   restoreStaticWallpaper,
   resumeDynamicWallpaper,
   saveDynamicWallpaperConfig,
-  shutdownDynamicWallpaper,
   stopDynamicWallpaper
 } from './dynamic-wallpaper'
+import { WALLPAPER_WORKER_FLAG } from './wallpaper-worker-protocol'
+import { runWallpaperHostWorker } from './wallpaper-worker'
 import {
   listWallpapers,
+  registerWallpaperProtocol,
   setSystemWallpaper,
   wallpaperPath,
   wallpaperRegistry,
@@ -256,28 +258,6 @@ function registerModelProtocol(): void {
           'Content-Type': mimeFor(file),
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-cache'
-        }
-      })
-    } catch {
-      return new Response('Not found', { status: 404 })
-    }
-  })
-}
-
-function registerWallpaperProtocol(): void {
-  protocol.handle('wallpaper', async (request) => {
-    try {
-      const url = new URL(request.url)
-      if (url.host !== 'local') return new Response('Not found', { status: 404 })
-      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
-      const file = wallpaperPath(id)
-      if (!file) return new Response('Not found', { status: 404 })
-      const data = await fs.readFile(file)
-      return new Response(data as unknown as BodyInit, {
-        headers: {
-          'Content-Type': mimeFor(file),
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=86400'
         }
       })
     } catch {
@@ -1313,21 +1293,25 @@ async function setDesktopMode(enabled: boolean, petId?: string | null): Promise<
       desktopPetId = target.id
       config.activePetId = target.id
       desktopHiddenByUser = false
+      const hadWindow = Boolean(desktopWindow && !desktopWindow.isDestroyed())
       const win = await ensureDesktopWindow()
       if (win) {
         win.showInactive()
         ensureDesktopVisible(win)
         startDesktopWatchdog()
-        win.webContents.send('state:init', {
-          config: petView(target),
-          models,
-          version: app.getVersion(),
-          theme: config.theme,
-          performanceMode: config.performanceMode
-        } satisfies InitState)
-        win.webContents.send('pet:scale', desktopScaleState())
-        win.webContents.send('pet:desktop-state', desktopState(true))
-        loadPetModel(target)
+        // 新建的桌面窗口由 renderer:ready 完成初始化与模型加载，避免重复加载
+        if (hadWindow) {
+          win.webContents.send('state:init', {
+            config: petView(target),
+            models,
+            version: app.getVersion(),
+            theme: config.theme,
+            performanceMode: config.performanceMode
+          } satisfies InitState)
+          win.webContents.send('pet:scale', desktopScaleState())
+          win.webContents.send('pet:desktop-state', desktopState(true))
+          loadPetModel(target)
+        }
       }
       await saveConfig(config)
       refreshTray()
@@ -1352,6 +1336,7 @@ async function setDesktopMode(enabled: boolean, petId?: string | null): Promise<
       desktopUnloadedPets.add(pet.id)
       pet.window.hide()
     }
+    const hadWindow = Boolean(desktopWindow && !desktopWindow.isDestroyed())
     const win = await ensureDesktopWindow()
     if (!win) {
       config.desktopMode = false
@@ -1375,16 +1360,18 @@ async function setDesktopMode(enabled: boolean, petId?: string | null): Promise<
     attachDesktopOwner(win)
     win.showInactive()
     ensureDesktopVisible(win)
-    win.webContents.send('state:init', {
-      config: petView(target),
-      models,
-      version: app.getVersion(),
-      theme: config.theme,
-      performanceMode: config.performanceMode
-    } satisfies InitState)
-    win.webContents.send('pet:scale', desktopScaleState())
-    win.webContents.send('pet:desktop-state', desktopState(true))
-    loadPetModel(target)
+    if (hadWindow) {
+      win.webContents.send('state:init', {
+        config: petView(target),
+        models,
+        version: app.getVersion(),
+        theme: config.theme,
+        performanceMode: config.performanceMode
+      } satisfies InitState)
+      win.webContents.send('pet:scale', desktopScaleState())
+      win.webContents.send('pet:desktop-state', desktopState(true))
+      loadPetModel(target)
+    }
     startDesktopWatchdog()
     broadcast('pet:desktop-state', desktopState(true))
     scheduleAutoPlay(target.id)
@@ -1741,8 +1728,12 @@ async function onRendererReady(
       scheduleSave(50)
       refreshTray()
     }
-    if (config.desktopMode && desktopPetId === pet.id) {
-      sender.send('pet:load', info)
+    const isDesktopSender =
+      Boolean(desktopWindow && !desktopWindow.isDestroyed()) &&
+      sender === desktopWindow?.webContents
+    if (config.desktopMode) {
+      // 桌面模式下只让桌面窗口持有模型，隐藏的普通窗口不再重复加载
+      if (isDesktopSender) sender.send('pet:load', info)
     } else if (pet.window.webContents === sender) {
       sender.send('pet:load', info)
     }
@@ -1937,7 +1928,7 @@ async function exportModels(
   const failed: BatchExportResult['failed'] = []
   let exported = 0
   for (const info of targets) {
-    const source = modelDirectory(info.id)
+    const source = modelDirectory(info.assetModelId ?? info.id)
     if (!source) {
       failed.push({ id: info.id, name: info.name, error: '模型路径非法' })
       continue
@@ -2514,31 +2505,38 @@ const testUserData = process.env.PET_TEST_USER_DATA
 app.setName('Casepet')
 app.setPath('userData', testUserData ?? join(app.getPath('appData'), 'uttu-desktop-pet'))
 
-const gotLock = app.requestSingleInstanceLock()
-if (!gotLock) {
-  app.quit()
+if (process.argv.includes(WALLPAPER_WORKER_FLAG)) {
+  void runWallpaperHostWorker().catch((error) => {
+    console.error('[wallpaper-worker] 启动失败', error)
+    app.exit(1)
+  })
 } else {
-  app.on('second-instance', () => {
-    const pet = focusedPet()
-    if (pet) {
-      if (!pet.window.isVisible()) pet.window.show()
-      pet.window.focus()
-    }
-  })
-
-  app.on('before-quit', () => {
-    quitting = true
-    clearAllAutoPlayTimers()
-    void shutdownDynamicWallpaper()
-  })
-
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
-  })
-
-  app.whenReady().then(() => {
-    void bootstrap().catch((error) => {
-      console.error('[pet] bootstrap failed', error)
+  const gotLock = app.requestSingleInstanceLock()
+  if (!gotLock) {
+    app.quit()
+  } else {
+    app.on('second-instance', () => {
+      const pet = focusedPet()
+      if (pet) {
+        if (!pet.window.isVisible()) pet.window.show()
+        pet.window.focus()
+      }
     })
-  })
+
+    app.on('before-quit', () => {
+      quitting = true
+      clearAllAutoPlayTimers()
+      // 独立动态壁纸宿主由后台进程维持，关闭 Casepet 时有意保留；仅在用户停止/恢复静态壁纸时退出。
+    })
+
+    app.on('window-all-closed', () => {
+      if (process.platform !== 'darwin') app.quit()
+    })
+
+    app.whenReady().then(() => {
+      void bootstrap().catch((error) => {
+        console.error('[pet] bootstrap failed', error)
+      })
+    })
+  }
 }

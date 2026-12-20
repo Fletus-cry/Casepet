@@ -287,6 +287,7 @@ function syncTickerRate(): void {
   if (activeKind === 'image') {
     app.ticker.stop()
     spine?.setRunning(false)
+    if (!document.hidden) renderStaticFrame()
     return
   }
   if (activeKind === 'spine') {
@@ -1326,10 +1327,10 @@ function describeHostStatus(state: DynamicWallpaperState): string {
   if (!status.running) {
     return status.lastAppliedAt
       ? `未启用 · 上次应用：${new Date(status.lastAppliedAt).toLocaleString()}`
-      : '未启用 · 启用后壁纸窗口会挂到桌面图标下方'
+      : '未启用 · 启用后由后台宿主挂到桌面图标下方，关闭 Casepet 后仍继续运行'
   }
   const parts = [
-    '宿主运行中',
+    '后台宿主运行中',
     status.attached
       ? `已挂载：${status.hostClass || 'WorkerW'}`
       : '挂载状态异常，正在自动恢复'
@@ -1957,6 +1958,18 @@ function reportDesktopRegion(): void {
   window.petAPI.setDesktopRegion(rects, interactive)
 }
 
+function renderStaticFrame(): void {
+  // 图片模型没有逐帧动画，ticker 已停止，布局变化后需要手动绘制一帧
+  if (activeKind !== 'image' || !imageSprite) return
+  const rect = canvas.getBoundingClientRect()
+  if (rect.width < 1 || rect.height < 1) return
+  try {
+    app.renderer.render(app.stage)
+  } catch (error) {
+    console.warn('[pet] image frame render failed', error)
+  }
+}
+
 function fitModel(): void {
   if (activeKind === 'image') {
     if (!imageSprite) return
@@ -1988,6 +2001,7 @@ function fitModel(): void {
       )
     }
     scheduleDesktopRegion()
+    renderStaticFrame()
     return
   }
   if (activeKind === 'spine') {
