@@ -743,13 +743,14 @@ function renderModelMenu(): void {
   } else {
     let lastPack = ''
     for (const info of availableModels) {
-      if (info.packId && info.packId !== lastPack) {
-        lastPack = info.packId
+      const packKey = info.packSlug ?? info.packId
+      if (packKey && packKey !== lastPack) {
+        lastPack = packKey
         const group = document.createElement('div')
         group.className = 'model-menu-group'
         group.textContent = `${info.packName ?? info.packId} · 角色包`
         modelMenuListEl.appendChild(group)
-      } else if (!info.packId) {
+      } else if (!packKey) {
         lastPack = ''
       }
       const item = document.createElement('button')

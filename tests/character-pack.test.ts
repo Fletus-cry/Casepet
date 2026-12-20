@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   findCharacterPackRoot,
+  findCharacterPackRoots,
   isCharacterPackRoot,
   planCharacterPack,
   readCharacterPack
@@ -63,8 +64,38 @@ test('识别 zip 解压后的单层角色包目录', async () => {
   const root = await createPack()
   try {
     assert.equal(await findCharacterPackRoot(root), join(root, 'x'))
+    assert.deepEqual(await findCharacterPackRoots(root), [join(root, 'x')])
     assert.equal(await isCharacterPackRoot(root), false)
     assert.equal(await isCharacterPackRoot(join(root, 'x')), true)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('识别聚合资源包中的全部角色目录', async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'casepet-aggregate-'))
+  try {
+    await writeFile(root, 'README.md', '# resource')
+    await writeFile(root, 'manifest.json', '{}')
+    for (const slug of ['apple', 'sonetto', 'regulus']) {
+      const pack = join(root, 'characters', slug)
+      await writeFile(
+        pack,
+        'character.json',
+        JSON.stringify({ slug, id: '3000', name_zh: slug, skins: [] })
+      )
+      await writeFile(pack, 'models/chibi/300001/300001.skel', 'skel')
+      await writeFile(pack, 'models/chibi/300001/300001.atlas', '300001.webp')
+      await writeFile(pack, 'models/chibi/300001/300001.webp', 'img')
+    }
+    await fs.mkdir(join(root, '__MACOSX', 'characters', 'apple'), { recursive: true })
+    assert.deepEqual(
+      await findCharacterPackRoots(root),
+      ['apple', 'regulus', 'sonetto'].map((slug) =>
+        join(root, 'characters', slug)
+      )
+    )
+    assert.equal(await findCharacterPackRoot(root), join(root, 'characters', 'apple'))
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
@@ -108,6 +139,7 @@ test('生成多模型与皮肤立绘导入计划', async () => {
     const udimo = models[3]
     assert.equal(udimo.type, 'model')
     assert.equal(udimo.kind, 'spine')
+    assert.equal(udimo.modelFile, '301001.skel')
     assert.equal(udimo.atlasFile, '301001.atlas')
 
     const images = entries.filter((entry) => entry.type === 'image')
@@ -130,6 +162,37 @@ test('普通模型目录不会被误判为角色包', async () => {
     await writeFile(root, 'model/301001.moc3', 'MOC3')
     assert.equal(await findCharacterPackRoot(root), null)
     assert.equal(await isCharacterPackRoot(root), false)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Q版立绘皮肤与 Q版模型条目 ID 不冲突', async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'casepet-collision-'))
+  try {
+    const packRoot = join(root, 'druvis')
+    await writeFile(
+      packRoot,
+      'character.json',
+      JSON.stringify({
+        slug: 'druvis',
+        id: '3003',
+        name_zh: '德鲁维斯',
+        skins: [{ id: '300301', zh: '默认', en: 'Default' }]
+      })
+    )
+    await writeFile(packRoot, 'images/chibi/300301_default.webp')
+    await writeFile(packRoot, 'models/chibi/300301/300301.skel')
+    await writeFile(packRoot, 'models/chibi/300301/300301.atlas')
+    await writeFile(packRoot, 'models/chibi/300301/300301.webp')
+    const pack = await readCharacterPack(packRoot)
+    assert.ok(pack)
+    const entries = await planCharacterPack(pack)
+    assert.equal(entries.length, 2)
+    const ids = entries.map((entry) => entry.entryId)
+    assert.equal(new Set(ids).size, 2)
+    assert.ok(ids.includes('pack-druvis-300301-chibi'))
+    assert.ok(ids.includes('pack-druvis-300301-image-chibi'))
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

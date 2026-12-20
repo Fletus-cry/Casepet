@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs'
-import { basename, dirname, extname, join, posix } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 
 /**
  * Casepet-resourse 角色包（character.json + images/ + models/）解析。
@@ -134,37 +134,69 @@ function sanitize(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60) || 'pack'
 }
 
-export async function isCharacterPackRoot(dir: string): Promise<boolean> {  const [manifest, models] = await Promise.all([
+export async function isCharacterPackRoot(dir: string): Promise<boolean> {
+  const [manifest, models] = await Promise.all([
     fs.stat(join(dir, 'character.json')).catch(() => null),
     fs.stat(join(dir, 'models')).catch(() => null)
   ])
   return Boolean(manifest?.isFile() && models?.isDirectory())
 }
 
+const SKIPPED_DIRS = new Set(['__MACOSX', 'node_modules'])
+
+async function collectCharacterPackRoots(
+  dir: string,
+  depth: number,
+  out: string[]
+): Promise<void> {
+  if (depth > 8) return
+  if (await isCharacterPackRoot(dir)) {
+    out.push(dir)
+    return
+  }
+  const entries = await fs
+    .readdir(dir, { withFileTypes: true })
+    .catch(() => [] as Array<{ name: string; isDirectory(): boolean }>)
+  const dirs = entries
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !entry.name.startsWith('.') &&
+        !SKIPPED_DIRS.has(entry.name)
+    )
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b))
+  for (const name of dirs) {
+    await collectCharacterPackRoots(join(dir, name), depth + 1, out)
+  }
+}
+
 /**
- * 找到角色包根目录：既支持直接选择 characters/x，也支持 zip 解压后的 x/ 单层包裹。
+ * 找出目录下全部角色包根目录：支持单包、x/ 单层包裹，以及聚合包里的 characters/<slug>/。
+ */
+export async function findCharacterPackRoots(root: string): Promise<string[]> {
+  const roots: string[] = []
+  await collectCharacterPackRoots(root, 0, roots)
+  return roots
+}
+
+/**
+ * 找到第一个角色包根目录，兼容只需要单个包的调用方。
  */
 export async function findCharacterPackRoot(root: string): Promise<string | null> {
-  if (await isCharacterPackRoot(root)) return root
-  const entries = await fs
-    .readdir(root, { withFileTypes: true })
-    .catch(() => [] as Array<{ name: string; isDirectory(): boolean }>)
-  const dirs = entries.filter(
-    (entry) =>
-      entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== '__MACOSX'
-  )
-  if (dirs.length !== 1) return null
-  const nested = join(root, dirs[0].name)
-  return (await isCharacterPackRoot(nested)) ? nested : null
+  const roots = await findCharacterPackRoots(root)
+  return roots[0] ?? null
 }
 
 export async function readCharacterPack(root: string): Promise<CharacterPack | null> {
-  let raw: RawCharacterJson
+  let parsed: RawCharacterJson
   try {
-    raw = JSON.parse(await fs.readFile(join(root, 'character.json'), 'utf8')) as RawCharacterJson
+    const rawText = (await fs.readFile(join(root, 'character.json'), 'utf8')).replace(/^\uFEFF/, '')
+    parsed = JSON.parse(rawText) as RawCharacterJson
   } catch {
     return null
   }
+  const raw = parsed
   const slug = text(raw.slug)
   const id = text(raw.id)
   if (!slug || !id) return null
@@ -216,7 +248,7 @@ async function findLive2D(root: string): Promise<{ modelFile: string; dir: strin
   const first = candidates[0]
   if (!first) return null
   const dir = dirname(first)
-  return { dir, modelFile: posix.basename(first) }
+  return { dir, modelFile: basename(first) }
 }
 
 async function findSpine(
@@ -236,8 +268,8 @@ async function findSpine(
     if (!atlas) continue
     return {
       dir,
-      modelFile: posix.basename(skeleton),
-      atlasFile: posix.basename(atlas)
+      modelFile: basename(skeleton),
+      atlasFile: basename(atlas)
     }
   }
   return null
@@ -330,6 +362,7 @@ export async function planCharacterPack(pack: CharacterPack): Promise<CharacterP
   const images = await indexImages(pack)
   const modelsBySkin = new Map<string, CharacterPackModelEntry[]>()
   const imageBySkin = new Map<string, CharacterPackImageEntry>()
+  const modelEntryIds = new Set<string>()
 
   for (const variant of VARIANT_ORDER) {
     const variantRoot = join(pack.root, 'models', variant)
@@ -359,8 +392,7 @@ export async function planCharacterPack(pack: CharacterPack): Promise<CharacterP
       const entry: CharacterPackModelEntry = {
         type: 'model',
         entryId: `pack-${sanitize(pack.slug)}-${sanitize(modelId)}-${variant}`,
-        name: `${pack.name} · ${skinLabel} · ${variantLabel}`,
-        kind: variant === 'live2d' ? 'live2d' : 'spine',
+        name: `${pack.name} · ${skinLabel} · ${variantLabel}`,        kind: variant === 'live2d' ? 'live2d' : 'spine',
         variant,
         variantLabel,
         modelId,
@@ -371,6 +403,7 @@ export async function planCharacterPack(pack: CharacterPack): Promise<CharacterP
         atlasFile,
         thumbnail
       }
+      modelEntryIds.add(entry.entryId)
       const list = modelsBySkin.get(skinId) ?? []
       list.push(entry)
       modelsBySkin.set(skinId, list)
@@ -390,9 +423,13 @@ export async function planCharacterPack(pack: CharacterPack): Promise<CharacterP
     if (!role) continue
     const roleLabel = IMAGE_ROLE_LABELS[role]
     const skinLabel = labelForSkin(pack, skinId)
+    let entryId = `pack-${sanitize(pack.slug)}-${sanitize(skinId)}-${role}`
+    if (modelEntryIds.has(entryId)) {
+      entryId = `pack-${sanitize(pack.slug)}-${sanitize(skinId)}-image-${role}`
+    }
     imageBySkin.set(skinId, {
       type: 'image',
-      entryId: `pack-${sanitize(pack.slug)}-${sanitize(skinId)}-${role}`,
+      entryId,
       name: `${pack.name} · ${skinLabel} · ${roleLabel}`,
       kind: 'image',
       role,

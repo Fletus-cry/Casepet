@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { ImportProgress, ModelInfo, ModelKind, ModelMeta } from '../shared/types'
 import {
-  findCharacterPackRoot,
+  findCharacterPackRoots,
   isCharacterPackRoot,
   planCharacterPack,
   readCharacterPack,
@@ -665,25 +665,37 @@ async function importPackEntry(
   }
 }
 
+interface PlannedCharacterPack {
+  pack: CharacterPack
+  entries: CharacterPackEntry[]
+}
+
 async function importPackEntries(
-  pack: CharacterPack,
-  entries: CharacterPackEntry[],
+  planned: PlannedCharacterPack[],
   onProgress: ProgressCallback
 ): Promise<ModelInfo[]> {
+  const total = planned.reduce((sum, item) => sum + item.entries.length, 0)
+  let stamp = Date.now() + total
+  let completed = 0
   const imported: ModelInfo[] = []
-  const base = Date.now()
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index]
-    onProgress({
-      stage: 'validate',
-      current: index,
-      total: entries.length,
-      message: `导入角色包 ${pack.name} ${index + 1}/${entries.length}：${entry.name}`
-    })
-    try {
-      imported.push(await importPackEntry(pack, entry, base + (entries.length - index)))
-    } catch (error) {
-      console.warn(`[pet] 角色包条目导入失败：${entry.name}`, error)
+  for (const { pack, entries } of planned) {
+    for (const entry of entries) {
+      onProgress({
+        stage: 'validate',
+        current: completed,
+        total,
+        message:
+          planned.length > 1
+            ? `导入角色包 ${pack.name}（${completed + 1}/${total}）：${entry.name}`
+            : `导入角色包 ${pack.name} ${completed + 1}/${total}：${entry.name}`
+      })
+      try {
+        imported.push(await importPackEntry(pack, entry, stamp))
+      } catch (error) {
+        console.warn(`[pet] 角色包条目导入失败：${entry.name}`, error)
+      }
+      stamp -= 1
+      completed += 1
     }
   }
   return imported
@@ -697,6 +709,14 @@ export async function importLocalModels(
   sourcePath: string,
   onProgress: ProgressCallback
 ): Promise<ModelInfo[]> {
+  onProgress({
+    stage: 'prepare',
+    current: 0,
+    total: 1,
+    message: /\.(zip|r1999)$/i.test(sourcePath)
+      ? `解压 ${basename(sourcePath)}…`
+      : '准备本地模型 / 角色包…'
+  })
   const staged = await stageLocalSource(sourcePath)
   const tempRoot = staged.root
   let committed = false
@@ -709,22 +729,33 @@ export async function importLocalModels(
       message: '识别本地模型 / 角色包…'
     })
 
-    const packRoot = await findCharacterPackRoot(tempRoot)
-    if (packRoot) {
-      const pack = await readCharacterPack(packRoot)
-      if (pack) {
+    const packRoots = await findCharacterPackRoots(tempRoot)
+    if (packRoots.length) {
+      const planned: PlannedCharacterPack[] = []
+      for (const packRoot of packRoots) {
+        const pack = await readCharacterPack(packRoot)
+        if (!pack) continue
         const entries = await planCharacterPack(pack)
-        if (entries.length) {
-          const imported = await importPackEntries(pack, entries, onProgress)
-          if (imported.length) {
-            onProgress({
-              stage: 'done',
-              current: entries.length,
-              total: entries.length,
-              message: `${pack.name}：${imported.length} 个模型 / 资源已就绪`
-            })
-            return imported
-          }
+        if (entries.length) planned.push({ pack, entries })
+      }
+      if (planned.length) {
+        const totalEntries = planned.reduce((sum, item) => sum + item.entries.length, 0)
+        const imported = await importPackEntries(planned, onProgress)
+        if (imported.length) {
+          const importedPackCount = new Set(
+            imported.map((info) => info.packSlug ?? info.packId).filter(Boolean)
+          ).size
+          const message =
+            importedPackCount > 1
+              ? `已导入 ${importedPackCount} 个角色包，共 ${imported.length} 个模型 / 资源`
+              : `${imported[0]?.packName ?? planned[0].pack.name}：${imported.length} 个模型 / 资源已就绪`
+          onProgress({
+            stage: 'done',
+            current: totalEntries,
+            total: totalEntries,
+            message
+          })
+          return imported
         }
       }
     }
@@ -809,7 +840,14 @@ async function collectModelRoots(
     .readdir(root, { withFileTypes: true })
     .catch(() => [] as Array<{ name: string; isDirectory(): boolean }>)
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    if (
+      !entry.isDirectory() ||
+      entry.name.startsWith('.') ||
+      entry.name === '__MACOSX' ||
+      entry.name === 'node_modules'
+    ) {
+      continue
+    }
     await collectModelRoots(join(root, entry.name), depth + 1, out)
   }
   return out
