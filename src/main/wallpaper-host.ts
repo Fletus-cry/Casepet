@@ -236,6 +236,8 @@ function attachAndShow(win: BrowserWindow): WallpaperAttachResult {
     }
   }
   win.setIgnoreMouseEvents(true)
+  // 必须先在顶层显示并激活合成器，再 SetParent 到 WorkerW；隐藏窗口挂载后 Chromium 不再出帧，桌面只会显示纯白。
+  if (!win.isVisible() || !wallpaperWindowVisible(hwnd)) win.showInactive()
   const result = attachWallpaperWindow(hwnd)
   lastAttach = result
   if (!result.ok) {
@@ -247,7 +249,7 @@ function attachAndShow(win: BrowserWindow): WallpaperAttachResult {
     win.hide()
     return result
   }
-  if (!wallpaperWindowVisible(hwnd) || !win.isVisible()) win.showInactive()
+  if (!wallpaperWindowVisible(hwnd)) win.showInactive()
   return result
 }
 
