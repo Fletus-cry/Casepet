@@ -161,6 +161,10 @@ function spawnWorker(api: NativeApi, progman: bigint): void {
   }
 }
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 let cachedTarget: WallpaperHostTarget | null = null
 
 function targetAlive(api: NativeApi, target: WallpaperHostTarget): boolean {
@@ -175,35 +179,24 @@ function targetAlive(api: NativeApi, target: WallpaperHostTarget): boolean {
   }
 }
 
-function resolveWallpaperHost(api: NativeApi): WallpaperHostTarget | null {
-  const progman = asHwnd(api.FindWindowW('Progman', null))
-  if (progman) {
-    const direct = asHwnd(api.FindWindowExW(progman, null, 'SHELLDLL_DefView', null))
-    if (direct) {
-      return { host: progman, hostClass: 'Progman', insertAfter: direct }
-    }
-  }
+interface IconHostInfo {
+  iconHost: bigint
+  iconDefView: bigint
+  parent: bigint | null
+}
 
-  if (progman) spawnWorker(api, progman)
-
+function findIconHost(api: NativeApi, progman: bigint | null): IconHostInfo | null {
   let worker = asHwnd(api.FindWindowExW(null, null, 'WorkerW', null))
-  let iconHost: bigint | null = null
-  let iconDefView: bigint | null = null
-  let iconHostParent: bigint | null = null
   let guard = 0
   while (worker && guard < 200) {
     const defView = asHwnd(api.FindWindowExW(worker, null, 'SHELLDLL_DefView', null))
-    if (defView) {
-      iconHost = worker
-      iconDefView = defView
-      break
-    }
+    if (defView) return { iconHost: worker, iconDefView: defView, parent: null }
     worker = asHwnd(api.FindWindowExW(null, worker, 'WorkerW', null))
     guard += 1
   }
 
   // Win11 部分版本把 WorkerW 放在 Progman 下面，需要再搜索一层
-  if (!iconHost && progman) {
+  if (progman) {
     let childWorker = asHwnd(api.FindWindowExW(progman, null, 'WorkerW', null))
     guard = 0
     while (childWorker && guard < 200) {
@@ -211,27 +204,51 @@ function resolveWallpaperHost(api: NativeApi): WallpaperHostTarget | null {
         api.FindWindowExW(childWorker, null, 'SHELLDLL_DefView', null)
       )
       if (defView) {
-        iconHost = childWorker
-        iconDefView = defView
-        iconHostParent = progman
-        break
+        return { iconHost: childWorker, iconDefView: defView, parent: progman }
       }
       childWorker = asHwnd(api.FindWindowExW(progman, childWorker, 'WorkerW', null))
       guard += 1
     }
   }
+  return null
+}
 
-  if (iconHost) {
-    // 图标宿主之后（z-order 下方）的 WorkerW 才是壁纸层
-    const behind = asHwnd(
-      api.FindWindowExW(iconHostParent, iconHost, 'WorkerW', null)
-    )
-    if (behind) return { host: behind, hostClass: 'WorkerW', insertAfter: HWND_TOP }
-    // 没有下一个 WorkerW 时，把壁纸作为图标宿主的子窗口排到图标视图之下
+function behindIconHost(api: NativeApi, icon: IconHostInfo): WallpaperHostTarget | null {
+  // 图标宿主之后（z-order 下方）的 WorkerW 才是真正的壁纸层
+  const behind = asHwnd(api.FindWindowExW(icon.parent, icon.iconHost, 'WorkerW', null))
+  if (!behind) return null
+  return { host: behind, hostClass: 'WorkerW', insertAfter: HWND_TOP }
+}
+
+function resolveWallpaperHost(api: NativeApi): WallpaperHostTarget | null {
+  const progman = asHwnd(api.FindWindowW('Progman', null))
+  const existingIcon = findIconHost(api, progman)
+  if (existingIcon) {
+    const behind = behindIconHost(api, existingIcon)
+    if (behind) return behind
+  }
+
+  // DefView 直接挂在 Progman 下时，Progman 会绘制静态壁纸盖住子窗口；
+  // 必须先触发 Explorer 生成独立的壁纸 WorkerW，再挂载到该层。
+  if (progman) {
+    spawnWorker(api, progman)
+    const deadline = Date.now() + 800
+    while (Date.now() < deadline) {
+      sleepSync(40)
+      const icon = findIconHost(api, progman)
+      if (!icon) continue
+      const behind = behindIconHost(api, icon)
+      if (behind) return behind
+    }
+  }
+
+  const icon = findIconHost(api, progman)
+  if (icon) {
+    // 没有独立壁纸 WorkerW 时，退回到图标宿主内并排到 SHELLDLL_DefView 之下
     return {
-      host: iconHost,
-      hostClass: className(api, iconHost),
-      insertAfter: iconDefView ?? HWND_TOP
+      host: icon.iconHost,
+      hostClass: className(api, icon.iconHost),
+      insertAfter: icon.iconDefView
     }
   }
 
@@ -243,7 +260,10 @@ function resolveWallpaperHost(api: NativeApi): WallpaperHostTarget | null {
     }
   }
 
-  if (progman) return { host: progman, hostClass: 'Progman', insertAfter: HWND_TOP }
+  if (progman) {
+    const direct = asHwnd(api.FindWindowExW(progman, null, 'SHELLDLL_DefView', null))
+    return { host: progman, hostClass: 'Progman', insertAfter: direct ?? HWND_TOP }
+  }
   return null
 }
 
@@ -255,7 +275,15 @@ function resolveWallpaperHost(api: NativeApi): WallpaperHostTarget | null {
 export function findWallpaperHost(force = false): WallpaperHostTarget | null {
   const api = loadNative()
   if (!api) return null
-  if (!force && cachedTarget && targetAlive(api, cachedTarget)) return cachedTarget
+  if (!force && cachedTarget && targetAlive(api, cachedTarget)) {
+    const progman = asHwnd(api.FindWindowW('Progman', null))
+    const icon = findIconHost(api, progman)
+    const behind = icon ? behindIconHost(api, icon) : null
+    if (!behind || behind.host === cachedTarget.host) return cachedTarget
+    // 桌面层已切换到独立壁纸 WorkerW，替换掉旧的 Progman / 图标宿主缓存
+    cachedTarget = behind
+    return behind
+  }
   try {
     const target = resolveWallpaperHost(api)
     cachedTarget = target
@@ -389,8 +417,20 @@ export function attachWallpaperWindow(hwnd: bigint): WallpaperAttachResult {
 }
 
 export function wallpaperWindowAttached(hwnd: bigint): boolean {
-  const parentClass = wallpaperParentClass(hwnd)
-  return parentClass === 'WorkerW' || parentClass === 'Progman'
+  const api = loadNative()
+  if (!api) return false
+  try {
+    if (!api.IsWindow(hwnd)) return false
+    const parent = asHwnd(api.GetParent(hwnd))
+    if (!parent) return false
+    const parentClass = className(api, parent)
+    if (parentClass !== 'WorkerW' && parentClass !== 'Progman') return false
+    const target = findWallpaperHost()
+    // 被 Explorer 挪到图标宿主或旧 Progman 下时不算正确挂载，需要重新挂到壁纸 WorkerW
+    return target ? parent === target.host : true
+  } catch {
+    return false
+  }
 }
 
 export function wallpaperParentClass(hwnd: bigint): string {

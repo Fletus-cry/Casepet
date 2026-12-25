@@ -17,6 +17,8 @@ extraResources:
     to: default-models
   - from: resources/lively
     to: lively
+  - from: resources/casepet-wallpaper.exe
+    to: casepet-wallpaper.exe
 # 关闭 asar，避免目标机器上 asar 完整性校验/文件映射异常导致主进程启动即退出
 asar: false
 npmRebuild: false

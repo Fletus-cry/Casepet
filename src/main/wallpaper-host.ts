@@ -4,7 +4,11 @@
 import { app, BrowserWindow, powerMonitor, protocol, screen } from 'electron'
 import { existsSync, promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import type { DynamicWallpaperConfig } from '../shared/wallpapers'
+import {
+  minutesInTimezone,
+  resolveWallpaperIdAt,
+  type DynamicWallpaperConfig
+} from '../shared/wallpapers'
 import { windowHandle } from './desktop'
 import {
   attachWallpaperWindow,
@@ -25,7 +29,12 @@ import {
   renderWallpaperPageConfigScript,
   wallpaperPageUrl
 } from './wallpaper-page'
-import { loadWallpaperRegistry } from './wallpaper'
+import {
+  getSystemWallpaper,
+  loadWallpaperRegistry,
+  setSystemWallpaper,
+  wallpaperPath
+} from './wallpaper'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -48,6 +57,11 @@ let recoveryTimer: NodeJS.Timeout | null = null
 let stopping = false
 let restarting = false
 let attachFailures = 0
+let wallpaperSyncChain: Promise<void> = Promise.resolve()
+let osBackupLoaded = false
+let osBackupFileExists = false
+let osBackupPath: string | null = null
+const OS_WALLPAPER_BACKUP_FILE = 'dynamic-wallpaper-os-backup.json'
 
 export function wallpaperTemplateDir(): string | null {
   const candidates = [
@@ -284,6 +298,98 @@ function refreshPageClock(): void {
     })
 }
 
+function osWallpaperBackupPath(): string {
+  return join(app.getPath('userData'), OS_WALLPAPER_BACKUP_FILE)
+}
+
+function normalizeWallpaperPath(path: string): string {
+  return path.replace(/\//g, '\\').replace(/\\+/g, '\\').toLowerCase()
+}
+
+function sameWallpaperPath(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false
+  return normalizeWallpaperPath(a) === normalizeWallpaperPath(b)
+}
+
+async function readOsWallpaperBackup(): Promise<void> {
+  if (osBackupLoaded) return
+  osBackupLoaded = true
+  try {
+    const raw = await fs.readFile(osWallpaperBackupPath(), 'utf8')
+    const parsed = JSON.parse(raw) as { path?: unknown }
+    osBackupPath = typeof parsed.path === 'string' && parsed.path ? parsed.path : null
+    osBackupFileExists = true
+  } catch {
+    osBackupFileExists = false
+    osBackupPath = null
+  }
+}
+
+async function writeOsWallpaperBackup(path: string | null): Promise<void> {
+  osBackupPath = path
+  osBackupFileExists = true
+  try {
+    const file = osWallpaperBackupPath()
+    const temp = `${file}.${process.pid}.tmp`
+    await fs.writeFile(temp, JSON.stringify({ path, savedAt: Date.now() }, null, 2), 'utf8')
+    await fs.rename(temp, file)
+  } catch (error) {
+    console.warn('[wallpaper-host] 保存系统壁纸备份失败', error)
+  }
+}
+
+/**
+ * 让 Windows 系统壁纸跟随当前时段图：Explorer 正常桌面仍由 WorkerW 动态层覆盖，
+ * 而 RustyFiles 等替换桌面的外壳会绘制系统壁纸，同步后动态壁纸不会被静态图盖住。
+ */
+async function confirmSystemWallpaperSync(config: DynamicWallpaperConfig): Promise<void> {
+  if (process.platform !== 'win32' || stopping || !activeConfig) return
+  try {
+    const registry = loadWallpaperRegistry().registry
+    const id = resolveWallpaperIdAt(
+      config,
+      minutesInTimezone(new Date(), config.timezone),
+      registry
+    )
+    const target = wallpaperPath(id)
+    if (!target) return
+    const current = await getSystemWallpaper()
+    if (sameWallpaperPath(current, target)) return
+    await readOsWallpaperBackup()
+    if (!osBackupFileExists) await writeOsWallpaperBackup(current)
+    await setSystemWallpaper(target)
+    console.log('[wallpaper-host] 已同步系统壁纸', { id })
+  } catch (error) {
+    console.warn('[wallpaper-host] 同步系统壁纸失败', error)
+  }
+}
+
+function scheduleSystemWallpaperSync(config: DynamicWallpaperConfig): Promise<void> {
+  const task = wallpaperSyncChain.then(
+    () => confirmSystemWallpaperSync(config),
+    () => confirmSystemWallpaperSync(config)
+  )
+  wallpaperSyncChain = task
+  return task
+}
+
+async function restoreSystemWallpaperBackup(): Promise<void> {
+  await readOsWallpaperBackup()
+  if (!osBackupFileExists) return
+  const original = osBackupPath
+  if (original && existsSync(original)) {
+    try {
+      const current = await getSystemWallpaper()
+      if (!sameWallpaperPath(current, original)) await setSystemWallpaper(original)
+    } catch (error) {
+      console.warn('[wallpaper-host] 恢复系统壁纸失败', error)
+    }
+  }
+  await fs.unlink(osWallpaperBackupPath()).catch(() => {})
+  osBackupFileExists = false
+  osBackupPath = null
+}
+
 function ensureWallpaperHost(): boolean {
   if (!activeConfig || stopping) return false
   const win = wallpaperWindow
@@ -318,6 +424,7 @@ function ensureWallpaperHost(): boolean {
     if (target) positionWallpaperWindow(hwnd, target)
   }
   refreshPageClock()
+  if (activeConfig) void scheduleSystemWallpaperSync(activeConfig)
   return true
 }
 
@@ -376,6 +483,7 @@ export async function startWallpaperHost(
         lastAttach?.reason ?? '桌面壁纸层挂载失败（WorkerW / Progman 不可用）'
       )
     }
+    await scheduleSystemWallpaperSync(config)
     return (
       lastAttach ?? {
         ok: true,
@@ -391,6 +499,7 @@ export async function startWallpaperHost(
   attachFailures = 0
   await createAndAttach(config)
   if (!watchdog) watchdog = setInterval(ensureWallpaperHost, 5000)
+  await scheduleSystemWallpaperSync(config)
   return lastAttach ?? { ok: true, host: null, hostClass: '', parentClass: '' }
 }
 
@@ -427,9 +536,11 @@ export async function updateWallpaperHost(
   if (!win || win.isDestroyed()) return
   if (win.webContents.isLoading()) return
   await pushPageConfig(win, config)
+  await scheduleSystemWallpaperSync(config)
 }
 
-export function stopWallpaperHost(): void {
+export async function stopWallpaperHost(): Promise<void> {
+  if (stopping) return
   stopping = true
   activeConfig = null
   if (watchdog) {
@@ -448,6 +559,8 @@ export function stopWallpaperHost(): void {
     if (hwnd) detachWallpaperWindow(hwnd)
     win.destroy()
   }
+  await wallpaperSyncChain
+  await restoreSystemWallpaperBackup()
   stopping = false
 }
 

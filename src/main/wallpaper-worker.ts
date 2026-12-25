@@ -277,7 +277,7 @@ async function shutdownWorker(): Promise<void> {
     clearTimeout(exitTimer)
     exitTimer = null
   }
-  stopWallpaperHost()
+  await stopWallpaperHost()
   try {
     server?.closeAllConnections?.()
   } catch {
@@ -354,7 +354,7 @@ export async function runWallpaperHostWorker(): Promise<void> {
   // 壁纸窗口在恢复期间可能被销毁，不能因此退出后台宿主
   app.on('window-all-closed', () => {})
   app.on('before-quit', () => {
-    stopWallpaperHost()
+    void stopWallpaperHost()
     removeStateFileSync()
     releaseWorkerLockSync()
   })

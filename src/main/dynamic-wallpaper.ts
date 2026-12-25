@@ -23,7 +23,8 @@ import {
   getWallpaperWorkerStatus,
   setWallpaperWorkerLoginItem,
   stopWallpaperWorker,
-  syncWallpaperWorkerConfig
+  syncWallpaperWorkerConfig,
+  writeWallpaperRuntimeConfig
 } from './wallpaper-host-client'
 import { readDynamicWallpaperSettings, writeDynamicWallpaperSettings } from './dynamic-wallpaper-settings'
 import {
@@ -77,6 +78,11 @@ async function persistSettings(
     settings,
     loadWallpaperRegistry().registry
   )
+  try {
+    await writeWallpaperRuntimeConfig(cachedSettings.dynamic)
+  } catch (error) {
+    console.warn('[dynamic-wallpaper] 写入壁纸运行配置失败', error)
+  }
   return cachedSettings
 }
 

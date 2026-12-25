@@ -2,10 +2,11 @@
 
 import { app } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, promises as fs } from 'node:fs'
+import { copyFileSync, existsSync, promises as fs, statSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { DynamicWallpaperConfig } from '../shared/wallpapers'
+import { loadWallpaperRegistry, wallpaperPath } from './wallpaper'
 import {
   WALLPAPER_WORKER_FLAG,
   WALLPAPER_WORKER_LOGIN_NAME,
@@ -15,6 +16,8 @@ import {
 } from './wallpaper-worker-protocol'
 
 const WORKER_BOOT_TIMEOUT_MS = 20000
+const WALLPAPER_RUNTIME_FILE = 'dynamic-wallpaper-runtime.txt'
+const NATIVE_HOST_EXE_NAME = 'wallpaper-host.exe'
 
 class WallpaperHostStartError extends Error {}
 
@@ -24,6 +27,43 @@ function delay(ms: number): Promise<void> {
 
 function statePath(): string {
   return join(app.getPath('userData'), WALLPAPER_WORKER_STATE_FILE)
+}
+
+function runtimeConfigPath(): string {
+  return join(app.getPath('userData'), WALLPAPER_RUNTIME_FILE)
+}
+
+function safeLineValue(value: string): string {
+  return value.replace(/[\r\n]/g, '')
+}
+
+/**
+ * 把运行配置展开成原生宿主可直接读取的纯文本格式，避免后台进程解析壁纸包与清单。
+ */
+export async function writeWallpaperRuntimeConfig(
+  config: DynamicWallpaperConfig
+): Promise<void> {
+  loadWallpaperRegistry(true)
+  const standalonePath =
+    config.standaloneMode !== 'off' ? wallpaperPath(config.standaloneMode) ?? '' : ''
+  const lines = [
+    'version=1',
+    `enabled=${config.enabled ? 1 : 0}`,
+    `transitionMs=${Math.max(0, Math.round(config.transitionMs))}`,
+    `timezone=${safeLineValue(config.timezone || 'system')}`,
+    `standalonePath=${safeLineValue(standalonePath)}`
+  ]
+  for (const slot of config.slots) {
+    const path = wallpaperPath(slot.image) ?? ''
+    lines.push(
+      `slot=${safeLineValue(slot.time)}|${safeLineValue(path)}`
+    )
+  }
+  const file = runtimeConfigPath()
+  await fs.mkdir(dirname(file), { recursive: true })
+  const temp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(temp, `${lines.join('\n')}\n`, 'utf8')
+  await fs.rename(temp, file)
 }
 
 async function readWorkerState(): Promise<WallpaperWorkerState | null> {
@@ -137,7 +177,52 @@ export async function getWallpaperWorkerStatus(
   }
 }
 
+function nativeHostSourcePath(): string | null {
+  const candidates = [
+    join(process.resourcesPath, 'casepet-wallpaper.exe'),
+    join(app.getAppPath(), 'resources', 'casepet-wallpaper.exe'),
+    join(__dirname, '../../resources/casepet-wallpaper.exe'),
+    join(app.getAppPath(), 'native', 'wallpaper-host', 'casepet-wallpaper.exe')
+  ]
+  return candidates.find((candidate) => existsSync(candidate)) ?? null
+}
+
+/**
+ * 把原生宿主复制到用户目录后运行，路径稳定且不受安装目录/便携版临时目录影响。
+ */
+function nativeHostExecutable(): string | null {
+  const source = nativeHostSourcePath()
+  if (!source) return null
+  const target = join(app.getPath('userData'), NATIVE_HOST_EXE_NAME)
+  try {
+    const sourceStat = statSync(source)
+    let needsCopy = true
+    try {
+      const targetStat = statSync(target)
+      needsCopy =
+        targetStat.size !== sourceStat.size ||
+        sourceStat.mtimeMs > targetStat.mtimeMs + 1000
+    } catch {
+      needsCopy = true
+    }
+    if (needsCopy) {
+      try {
+        copyFileSync(source, target)
+      } catch {
+        // 宿主正在运行时无法覆盖自身，继续使用已有副本，下次启动再更新
+        if (!existsSync(target)) return null
+      }
+    }
+    return existsSync(target) ? target : null
+  } catch (error) {
+    console.warn('[wallpaper-worker] 准备原生壁纸宿主失败', error)
+    return existsSync(target) ? target : null
+  }
+}
+
 function workerLaunchCommand(): { command: string; args: string[] } {
+  const native = nativeHostExecutable()
+  if (native) return { command: native, args: [] }
   if (app.isPackaged) {
     return { command: process.execPath, args: [WALLPAPER_WORKER_FLAG] }
   }
@@ -190,7 +275,7 @@ async function waitForWorkerReady(
         missingStateChecks += 1
         if (missingStateChecks >= 8) return null
       }
-      await delay(120)
+      await delay(40)
       continue
     }
     missingStateChecks = 0
@@ -214,7 +299,7 @@ async function waitForWorkerReady(
         }
       }
     }
-    await delay(120)
+    await delay(40)
   }
   return null
 }
@@ -255,6 +340,7 @@ export async function syncWallpaperWorkerConfig(
   if (process.platform !== 'win32') {
     throw new Error('内置桌面壁纸宿主目前仅支持 Windows')
   }
+  await writeWallpaperRuntimeConfig(config)
   let lastError: unknown = null
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -335,11 +421,13 @@ function loginExecutablePath(): string {
 export function setWallpaperWorkerLoginItem(enabled: boolean): void {
   if (!loginItemSupported()) return
   try {
+    const native = nativeHostExecutable()
+    const commandPath = native ?? loginExecutablePath()
     app.setLoginItemSettings({
       openAtLogin: enabled,
       // Electron 在 Windows 不会自动为 Run 键的命令加引号，路径含空格时必须自行包裹
-      path: `"${loginExecutablePath()}"`,
-      args: [WALLPAPER_WORKER_FLAG],
+      path: `"${commandPath}"`,
+      args: native ? [] : [WALLPAPER_WORKER_FLAG],
       name: WALLPAPER_WORKER_LOGIN_NAME
     })
   } catch (error) {

@@ -213,6 +213,29 @@ async function setWallpaperStyle(): Promise<void> {
   )
 }
 
+export async function getSystemWallpaper(): Promise<string | null> {
+  if (process.platform !== 'win32') return null
+  try {
+    const requireNative = createRequire(__filename)
+    const loaded = requireNative('koffi') as {
+      load(name: string): { func(signature: string): (...args: unknown[]) => unknown }
+    }
+    const koffi = (loaded as { default?: typeof loaded }).default ?? loaded
+    const user32 = koffi.load('user32.dll')
+    const SystemParametersInfoW = user32.func(
+      'bool SystemParametersInfoW(uint, uint, void*, uint)'
+    )
+    const buffer = Buffer.alloc(1040)
+    if (!SystemParametersInfoW(0x0073, 520, buffer, 0)) return null
+    const text = buffer.toString('utf16le')
+    const zero = text.indexOf('\u0000')
+    const path = (zero >= 0 ? text.slice(0, zero) : text).trim()
+    return path || null
+  } catch {
+    return null
+  }
+}
+
 export async function setSystemWallpaper(path: string): Promise<void> {
   if (!existsSync(path)) throw new Error('壁纸文件不存在')
   await setWallpaperStyle()
