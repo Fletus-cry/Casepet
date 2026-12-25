@@ -4,6 +4,14 @@ import { promises as fs } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { ImportProgress, ModelInfo, ModelKind, ModelMeta } from '../shared/types'
+import {
+  findCharacterPackRoots,
+  isCharacterPackRoot,
+  planCharacterPack,
+  readCharacterPack,
+  type CharacterPack,
+  type CharacterPackEntry
+} from './character-pack'
 import { modelsDir, toModelInfo } from './store'
 
 const USER_AGENT =
@@ -534,54 +542,235 @@ async function findModelCandidate(root: string): Promise<LocalModelCandidate> {
   throw new Error('没有找到模型：需要 .model3.json，或 Spine 的 .skel + .atlas + 贴图')
 }
 
-export async function importLocalModel(
-  sourcePath: string,
-  onProgress: ProgressCallback
-): Promise<ModelInfo> {
+async function validateImage(root: string, file: string): Promise<void> {
+  const target = safeJoin(root, file)
+  const stat = await fs.stat(target).catch(() => null)
+  if (!stat?.isFile() || stat.size === 0) {
+    throw new Error('图片资源为空或不存在')
+  }
+}
+
+interface StagedSource {
+  root: string
+  displayName: string
+}
+
+async function stageLocalSource(sourcePath: string): Promise<StagedSource> {
   const stat = await fs.stat(sourcePath)
-  const tempDir = join(modelsDir(), `.import-local-${randomUUID().slice(0, 8)}`)
+  const tempRoot = join(modelsDir(), `.import-local-${randomUUID().slice(0, 8)}`)
+  await fs.rm(tempRoot, { recursive: true, force: true })
+  await fs.mkdir(tempRoot, { recursive: true })
+
+  if (stat.isDirectory()) {
+    await copyDirContents(sourcePath, tempRoot)
+    return { root: tempRoot, displayName: basename(sourcePath) }
+  }
+
+  if (/\.(zip|r1999)$/i.test(sourcePath)) {
+    try {
+      new AdmZip(sourcePath).extractAllTo(tempRoot, true)
+    } catch {
+      await fs.rm(tempRoot, { recursive: true, force: true })
+      throw new Error('压缩包解压失败，请确认是 zip 或站点导出的 .r1999 场景包')
+    }
+    return { root: tempRoot, displayName: basename(sourcePath, extname(sourcePath)) }
+  }
+
+  if (/\.(model3\.json|json|skel|atlas)$/i.test(sourcePath)) {
+    await copyDirContents(dirname(sourcePath), tempRoot)
+    const fileBase = basename(sourcePath, extname(sourcePath))
+    return {
+      root: tempRoot,
+      displayName: /\.model3\.json$/i.test(sourcePath)
+        ? basename(sourcePath).replace(/\.model3\.json$/i, '')
+        : fileBase
+    }
+  }
+
+  await fs.rm(tempRoot, { recursive: true, force: true })
+  throw new Error('请选择 .model3.json、.skel、.atlas、模型文件夹、zip 或 .r1999 包')
+}
+
+function packMeta(
+  pack: CharacterPack,
+  entry: CharacterPackEntry,
+  importedAt: number,
+  modelFile: string,
+  thumbnailFile?: string
+): ModelMeta {
+  const meta: ModelMeta = {
+    id: entry.entryId,
+    name: entry.name,
+    kind: entry.type === 'image' ? 'image' : entry.kind,
+    modelFile,
+    importedAt,
+    source: 'local',
+    packId: pack.id,
+    packSlug: pack.slug,
+    packName: pack.name,
+    skinId: entry.skinId,
+    skinName: entry.skinLabel,
+    variant: entry.type === 'image' ? entry.role : entry.variant
+  }
+  if (entry.type === 'model' && entry.atlasFile) meta.atlasFile = entry.atlasFile
+  if (thumbnailFile) meta.thumbnailFile = thumbnailFile
+  return meta
+}
+
+async function importPackEntry(
+  pack: CharacterPack,
+  entry: CharacterPackEntry,
+  importedAt: number
+): Promise<ModelInfo> {
+  const tempDir = join(modelsDir(), `.import-pack-${randomUUID().slice(0, 8)}`)
   await fs.rm(tempDir, { recursive: true, force: true })
   await fs.mkdir(tempDir, { recursive: true })
 
   try {
-    let candidate: LocalModelCandidate
-    let displayName = ''
-
-    if (stat.isDirectory()) {
-      onProgress({ stage: 'prepare', current: 0, total: 1, message: '读取本地模型文件夹…' })
-      candidate = await findModelCandidate(sourcePath)
-      await copyDirContents(sourcePath, tempDir)
-      displayName = basename(sourcePath)
-    } else if (/\.(zip|r1999)$/i.test(sourcePath)) {
-      onProgress({ stage: 'prepare', current: 0, total: 1, message: '解压本地模型压缩包…' })
-      try {
-        new AdmZip(sourcePath).extractAllTo(tempDir, true)
-      } catch {
-        throw new Error('压缩包解压失败，请确认是 zip 或站点导出的 .r1999 场景包')
+    if (entry.type === 'model') {
+      await copyDirContents(entry.sourceDir, tempDir)
+      if (entry.kind === 'spine') {
+        if (!entry.atlasFile) throw new Error('Spine 模型缺少 .atlas 文件')
+        await validateSpineModel(tempDir, {
+          kind: 'spine',
+          modelFile: entry.modelFile,
+          atlasFile: entry.atlasFile
+        })
+      } else {
+        await validateModel(tempDir, entry.modelFile)
       }
-      candidate = await findModelCandidate(tempDir)
-      displayName = basename(sourcePath, extname(sourcePath))
-    } else if (/\.(model3\.json|json|skel|atlas)$/i.test(sourcePath)) {
-      onProgress({ stage: 'prepare', current: 0, total: 1, message: '读取本地模型文件…' })
-      await copyDirContents(dirname(sourcePath), tempDir)
-      candidate = await findModelCandidate(tempDir)
-      const fileBase = basename(sourcePath, extname(sourcePath))
-      displayName = /\.model3\.json$/i.test(sourcePath)
-        ? basename(sourcePath).replace(/\.model3\.json$/i, '')
-        : fileBase
-    } else {
-      throw new Error('请选择 .model3.json、.skel、.atlas、模型文件夹、zip 或 .r1999 包')
+
+      let thumbnailFile: string | undefined
+      if (entry.thumbnail) {
+        thumbnailFile = entry.thumbnail.file
+        await fs.copyFile(entry.thumbnail.source, safeJoin(tempDir, thumbnailFile))
+      }
+      const meta = packMeta(pack, entry, importedAt, entry.modelFile, thumbnailFile)
+      await fs.writeFile(join(tempDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+      await commitModel(tempDir, entry.entryId)
+      return toModelInfo(meta)
     }
 
+    for (const asset of entry.assets) {
+      await fs.copyFile(asset.source, safeJoin(tempDir, asset.file))
+    }
+    await validateImage(tempDir, entry.cover.file)
+    const meta = packMeta(pack, entry, importedAt, entry.cover.file, entry.thumbnail.file)
+    await fs.writeFile(join(tempDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+    await commitModel(tempDir, entry.entryId)
+    return toModelInfo(meta)
+  } catch (error) {
+    await fs.rm(tempDir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+interface PlannedCharacterPack {
+  pack: CharacterPack
+  entries: CharacterPackEntry[]
+}
+
+async function importPackEntries(
+  planned: PlannedCharacterPack[],
+  onProgress: ProgressCallback
+): Promise<ModelInfo[]> {
+  const total = planned.reduce((sum, item) => sum + item.entries.length, 0)
+  let stamp = Date.now() + total
+  let completed = 0
+  const imported: ModelInfo[] = []
+  for (const { pack, entries } of planned) {
+    for (const entry of entries) {
+      onProgress({
+        stage: 'validate',
+        current: completed,
+        total,
+        message:
+          planned.length > 1
+            ? `导入角色包 ${pack.name}（${completed + 1}/${total}）：${entry.name}`
+            : `导入角色包 ${pack.name} ${completed + 1}/${total}：${entry.name}`
+      })
+      try {
+        imported.push(await importPackEntry(pack, entry, stamp))
+      } catch (error) {
+        console.warn(`[pet] 角色包条目导入失败：${entry.name}`, error)
+      }
+      stamp -= 1
+      completed += 1
+    }
+  }
+  return imported
+}
+
+/**
+ * 导入本地模型或 Casepet-resourse 角色包。
+ * 普通模型返回 1 条；角色包会按皮肤/类型展开为多条（Live2D、Q 版、Spine、尤提姆、立绘）。
+ */
+export async function importLocalModels(
+  sourcePath: string,
+  onProgress: ProgressCallback
+): Promise<ModelInfo[]> {
+  onProgress({
+    stage: 'prepare',
+    current: 0,
+    total: 1,
+    message: /\.(zip|r1999)$/i.test(sourcePath)
+      ? `解压 ${basename(sourcePath)}…`
+      : '准备本地模型 / 角色包…'
+  })
+  const staged = await stageLocalSource(sourcePath)
+  const tempRoot = staged.root
+  let committed = false
+
+  try {
+    onProgress({
+      stage: 'prepare',
+      current: 0,
+      total: 1,
+      message: '识别本地模型 / 角色包…'
+    })
+
+    const packRoots = await findCharacterPackRoots(tempRoot)
+    if (packRoots.length) {
+      const planned: PlannedCharacterPack[] = []
+      for (const packRoot of packRoots) {
+        const pack = await readCharacterPack(packRoot)
+        if (!pack) continue
+        const entries = await planCharacterPack(pack)
+        if (entries.length) planned.push({ pack, entries })
+      }
+      if (planned.length) {
+        const totalEntries = planned.reduce((sum, item) => sum + item.entries.length, 0)
+        const imported = await importPackEntries(planned, onProgress)
+        if (imported.length) {
+          const importedPackCount = new Set(
+            imported.map((info) => info.packSlug ?? info.packId).filter(Boolean)
+          ).size
+          const message =
+            importedPackCount > 1
+              ? `已导入 ${importedPackCount} 个角色包，共 ${imported.length} 个模型 / 资源`
+              : `${imported[0]?.packName ?? planned[0].pack.name}：${imported.length} 个模型 / 资源已就绪`
+          onProgress({
+            stage: 'done',
+            current: totalEntries,
+            total: totalEntries,
+            message
+          })
+          return imported
+        }
+      }
+    }
+
+    const candidate: LocalModelCandidate = await findModelCandidate(tempRoot)
     onProgress({
       stage: 'validate',
       current: 1,
       total: 1,
       message: candidate.kind === 'spine' ? '校验 Spine 模型…' : '校验 Live2D 模型…'
     })
-    if (candidate.kind === 'spine') await validateSpineModel(tempDir, candidate)
-    else await validateModel(tempDir, candidate.modelFile)
+    if (candidate.kind === 'spine') await validateSpineModel(tempRoot, candidate)
+    else await validateModel(tempRoot, candidate.modelFile)
 
+    let displayName = staged.displayName
     if (!displayName) {
       const dirName = posixDirname(candidate.modelFile)
       displayName = dirName ? posixBase(dirName) : '本地模型'
@@ -600,13 +789,13 @@ export async function importLocalModel(
       source: 'local'
     }
     if (candidate.atlasFile) meta.atlasFile = candidate.atlasFile
-    await fs.writeFile(join(tempDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
-    await commitModel(tempDir, id)
+    await fs.writeFile(join(tempRoot, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+    await commitModel(tempRoot, id)
+    committed = true
     onProgress({ stage: 'done', current: 1, total: 1, message: `${meta.name} 已就绪` })
-    return toModelInfo(meta)
-  } catch (error) {
-    await fs.rm(tempDir, { recursive: true, force: true })
-    throw error
+    return [toModelInfo(meta)]
+  } finally {
+    if (!committed) await fs.rm(tempRoot, { recursive: true, force: true })
   }
 }
 
@@ -639,6 +828,10 @@ async function collectModelRoots(
   out: string[] = []
 ): Promise<string[]> {
   if (depth > 8) return out
+  if (await isCharacterPackRoot(root)) {
+    out.push(root)
+    return out
+  }
   if (await hasModelDirectly(root)) {
     out.push(root)
     return out
@@ -647,7 +840,14 @@ async function collectModelRoots(
     .readdir(root, { withFileTypes: true })
     .catch(() => [] as Array<{ name: string; isDirectory(): boolean }>)
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    if (
+      !entry.isDirectory() ||
+      entry.name.startsWith('.') ||
+      entry.name === '__MACOSX' ||
+      entry.name === 'node_modules'
+    ) {
+      continue
+    }
     await collectModelRoots(join(root, entry.name), depth + 1, out)
   }
   return out
@@ -672,7 +872,7 @@ export async function importLocalBatchFolder(
       message: `批量导入 ${index + 1}/${modelRoots.length}：${basename(dir)}`
     })
     try {
-      imported.push(await importLocalModel(dir, onProgress))
+      imported.push(...(await importLocalModels(dir, onProgress)))
     } catch (error) {
       failed.push({ source: dir, error: errorText(error) })
     }
@@ -695,7 +895,7 @@ export async function importLocalBatchFiles(
       message: `批量导入 ${index + 1}/${paths.length}：${basename(source)}`
     })
     try {
-      imported.push(await importLocalModel(source, onProgress))
+      imported.push(...(await importLocalModels(source, onProgress)))
     } catch (error) {
       failed.push({ source, error: errorText(error) })
     }
