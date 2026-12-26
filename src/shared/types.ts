@@ -30,6 +30,8 @@ export interface ModelMeta {
   kind?: ModelKind
   // Spine 的 atlas 相对路径
   atlasFile?: string
+  // 素材内容指纹（按相对路径与文件字节计算，忽略 meta.json 与时间戳）
+  contentHash?: string
   // Casepet-resourse 角色包信息（单个模型也保留）
   packId?: string
   packSlug?: string
@@ -139,6 +141,8 @@ export interface ImportResult {
   meta?: ModelInfo
   // 角色包导入会一次产生多个模型
   imported?: ModelInfo[]
+  // 因内容完全相同而跳过的条目数
+  skipped?: number
   failed?: Array<{ source: string; error: string }>
   error?: string
 }
@@ -147,6 +151,7 @@ export interface BatchImportResult {
   ok: boolean
   canceled?: boolean
   imported: ModelInfo[]
+  skipped?: number
   failed: Array<{ source: string; error: string }>
   error?: string
 }

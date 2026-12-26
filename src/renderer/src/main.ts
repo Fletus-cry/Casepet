@@ -2584,14 +2584,21 @@ function handleImportResult(result: ImportResult): void {
       : []
   if (result.ok && imported.length) {
     const meta = result.meta ?? imported[0]
+    const skipped = result.skipped ?? 0
     if (imported.length > 1) {
-      const summary = `已导入 ${imported.length} 个模型 / 资源`
+      const summary =
+        skipped > 0
+          ? `共 ${imported.length} 个模型 / 资源，跳过 ${skipped} 个相同素材`
+          : `已导入 ${imported.length} 个模型 / 资源`
       setImporterMessage(summary)
       showStatus(summary, false, 2600)
       void window.petAPI.listModels().then((list) => {
         availableModels = list
         updateModelSelect()
       })
+    } else if (skipped > 0) {
+      setImporterMessage('素材内容未变化，已跳过')
+      showStatus('素材内容未变化，已跳过', false, 1800)
     } else {
       setImporterMessage('')
     }
@@ -2639,7 +2646,9 @@ async function importBatch(kind: 'folder' | 'files'): Promise<void> {
       return
     }
     const failed = result.failed.length
-    const summary = `已导入 ${result.imported.length} 个模型${failed ? `，失败 ${failed} 个` : ''}`
+    const skipped = result.skipped ?? 0
+    const skippedText = skipped ? `，跳过 ${skipped} 个相同素材` : ''
+    const summary = `${skipped ? '已处理' : '已导入'} ${result.imported.length} 个模型${skippedText}${failed ? `，失败 ${failed} 个` : ''}`
     setImporterMessage(
       failed ? `${summary}：${result.failed[0]?.error ?? ''}` : summary,
       failed > 0

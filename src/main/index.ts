@@ -806,7 +806,8 @@ async function runLocalImport(
   const pet = petById(petId)
   if (!pet) return { ok: false, error: '桌宠不存在' }
   try {
-    const imported = await runImport(() => importLocalModels(source, sendProgress))
+    const outcome = await runImport(() => importLocalModels(source, sendProgress))
+    const imported = outcome.imported
     const info = imported[0]
     pet.config.modelId = info.id
     await saveConfig(config)
@@ -814,7 +815,7 @@ async function runLocalImport(
     refreshTray()
     broadcast('models:updated', models)
     sendToPet(pet.id, 'pet:load', info)
-    return { ok: true, meta: info, imported }
+    return { ok: true, meta: info, imported, skipped: outcome.skipped }
   } catch (error) {
     return { ok: false, error: errorText(error) }
   }
@@ -836,6 +837,7 @@ async function runBatchImport(
   task: () => Promise<{
     imported: ModelInfo[]
     failed: Array<{ source: string; error: string }>
+    skipped?: number
   }>
 ): Promise<BatchImportResult> {
   if (importBusy) {
@@ -855,7 +857,12 @@ async function runBatchImport(
       broadcast('models:updated', models)
       sendToPet(pet.id, 'pet:load', summary.imported[0])
     }
-    return { ok: true, imported: summary.imported, failed: summary.failed }
+    return {
+      ok: true,
+      imported: summary.imported,
+      failed: summary.failed,
+      skipped: summary.skipped ?? 0
+    }
   } catch (error) {
     return { ok: false, imported: [], failed: [], error: errorText(error) }
   }

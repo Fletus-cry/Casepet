@@ -12,6 +12,13 @@ import {
   type CharacterPack,
   type CharacterPackEntry
 } from './character-pack'
+import {
+  findModelByContentHash,
+  findModelMetaWithSameContent,
+  hashContentFiles,
+  hashDirectoryContent,
+  listModelContentFiles
+} from './model-content'
 import { modelsDir, toModelInfo } from './store'
 
 const USER_AGENT =
@@ -44,6 +51,16 @@ interface LocalModelCandidate {
   kind: ModelKind
   modelFile: string
   atlasFile?: string
+}
+
+interface LocalImportOutcome {
+  imported: ModelInfo[]
+  skipped: number
+}
+
+interface PackEntryOutcome {
+  info: ModelInfo
+  skipped: boolean
 }
 
 interface Model3FileReference {
@@ -423,6 +440,19 @@ export async function importRemoteModel(
       })
       await validateModel(tempDir, modelRel)
 
+      const contentHash = await hashDirectoryContent(tempDir)
+      const existingMeta = await findModelMetaWithSameContent(join(modelsDir(), id), contentHash)
+      if (existingMeta) {
+        await fs.rm(tempDir, { recursive: true, force: true })
+        onProgress({
+          stage: 'done',
+          current: files.length,
+          total: files.length,
+          message: `素材内容未变化，已跳过：${existingMeta.name}`
+        })
+        return toModelInfo(existingMeta)
+      }
+
       const fileBase = decodeURIComponent(basename(new URL(modelUrl).pathname)).replace(
         /\.model3\.json$/i,
         ''
@@ -434,7 +464,8 @@ export async function importRemoteModel(
         modelFile: modelRel,
         importedAt: Date.now(),
         source: 'remote',
-        sourceUrl: modelUrl
+        sourceUrl: modelUrl,
+        contentHash
       }
       await fs.writeFile(join(tempDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
       await commitModel(tempDir, id)
@@ -621,13 +652,25 @@ async function importPackEntry(
   pack: CharacterPack,
   entry: CharacterPackEntry,
   importedAt: number
-): Promise<ModelInfo> {
-  const tempDir = join(modelsDir(), `.import-pack-${randomUUID().slice(0, 8)}`)
-  await fs.rm(tempDir, { recursive: true, force: true })
-  await fs.mkdir(tempDir, { recursive: true })
+): Promise<PackEntryOutcome> {
+  const targetDir = join(modelsDir(), entry.entryId)
 
-  try {
-    if (entry.type === 'model') {
+  if (entry.type === 'model') {
+    const sources = new Map<string, string>()
+    for (const rel of await listModelContentFiles(entry.sourceDir)) {
+      sources.set(rel, safeJoin(entry.sourceDir, rel))
+    }
+    if (entry.thumbnail) sources.set(entry.thumbnail.file, entry.thumbnail.source)
+    const contentHash = await hashContentFiles(
+      [...sources.entries()].map(([rel, source]) => ({ rel, source }))
+    )
+    const existingMeta = await findModelMetaWithSameContent(targetDir, contentHash)
+    if (existingMeta) return { info: toModelInfo(existingMeta), skipped: true }
+
+    const tempDir = join(modelsDir(), `.import-pack-${randomUUID().slice(0, 8)}`)
+    await fs.rm(tempDir, { recursive: true, force: true })
+    await fs.mkdir(tempDir, { recursive: true })
+    try {
       await copyDirContents(entry.sourceDir, tempDir)
       if (entry.kind === 'spine') {
         if (!entry.atlasFile) throw new Error('Spine 模型缺少 .atlas 文件')
@@ -646,19 +689,35 @@ async function importPackEntry(
         await fs.copyFile(entry.thumbnail.source, safeJoin(tempDir, thumbnailFile))
       }
       const meta = packMeta(pack, entry, importedAt, entry.modelFile, thumbnailFile)
+      meta.contentHash = contentHash
       await fs.writeFile(join(tempDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
       await commitModel(tempDir, entry.entryId)
-      return toModelInfo(meta)
+      return { info: toModelInfo(meta), skipped: false }
+    } catch (error) {
+      await fs.rm(tempDir, { recursive: true, force: true })
+      throw error
     }
+  }
 
+  const contentHash = await hashContentFiles(
+    entry.assets.map((asset) => ({ rel: asset.file, source: asset.source }))
+  )
+  const existingMeta = await findModelMetaWithSameContent(targetDir, contentHash)
+  if (existingMeta) return { info: toModelInfo(existingMeta), skipped: true }
+
+  const tempDir = join(modelsDir(), `.import-pack-${randomUUID().slice(0, 8)}`)
+  await fs.rm(tempDir, { recursive: true, force: true })
+  await fs.mkdir(tempDir, { recursive: true })
+  try {
     for (const asset of entry.assets) {
       await fs.copyFile(asset.source, safeJoin(tempDir, asset.file))
     }
     await validateImage(tempDir, entry.cover.file)
     const meta = packMeta(pack, entry, importedAt, entry.cover.file, entry.thumbnail.file)
+    meta.contentHash = contentHash
     await fs.writeFile(join(tempDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
     await commitModel(tempDir, entry.entryId)
-    return toModelInfo(meta)
+    return { info: toModelInfo(meta), skipped: false }
   } catch (error) {
     await fs.rm(tempDir, { recursive: true, force: true })
     throw error
@@ -673,10 +732,11 @@ interface PlannedCharacterPack {
 async function importPackEntries(
   planned: PlannedCharacterPack[],
   onProgress: ProgressCallback
-): Promise<ModelInfo[]> {
+): Promise<LocalImportOutcome> {
   const total = planned.reduce((sum, item) => sum + item.entries.length, 0)
   let stamp = Date.now() + total
   let completed = 0
+  let skipped = 0
   const imported: ModelInfo[] = []
   for (const { pack, entries } of planned) {
     for (const entry of entries) {
@@ -690,7 +750,12 @@ async function importPackEntries(
             : `导入角色包 ${pack.name} ${completed + 1}/${total}：${entry.name}`
       })
       try {
-        imported.push(await importPackEntry(pack, entry, stamp))
+        const outcome = await importPackEntry(pack, entry, stamp)
+        imported.push(outcome.info)
+        if (outcome.skipped) {
+          skipped += 1
+          console.log(`[pet] 跳过内容相同的素材：${entry.name}`)
+        }
       } catch (error) {
         console.warn(`[pet] 角色包条目导入失败：${entry.name}`, error)
       }
@@ -698,7 +763,7 @@ async function importPackEntries(
       completed += 1
     }
   }
-  return imported
+  return { imported, skipped }
 }
 
 /**
@@ -708,7 +773,7 @@ async function importPackEntries(
 export async function importLocalModels(
   sourcePath: string,
   onProgress: ProgressCallback
-): Promise<ModelInfo[]> {
+): Promise<LocalImportOutcome> {
   onProgress({
     stage: 'prepare',
     current: 0,
@@ -740,27 +805,43 @@ export async function importLocalModels(
       }
       if (planned.length) {
         const totalEntries = planned.reduce((sum, item) => sum + item.entries.length, 0)
-        const imported = await importPackEntries(planned, onProgress)
+        const packOutcome = await importPackEntries(planned, onProgress)
+        const { imported, skipped } = packOutcome
         if (imported.length) {
           const importedPackCount = new Set(
             imported.map((info) => info.packSlug ?? info.packId).filter(Boolean)
           ).size
+          const skippedSuffix = skipped ? `，跳过 ${skipped} 个相同素材` : ''
           const message =
-            importedPackCount > 1
-              ? `已导入 ${importedPackCount} 个角色包，共 ${imported.length} 个模型 / 资源`
-              : `${imported[0]?.packName ?? planned[0].pack.name}：${imported.length} 个模型 / 资源已就绪`
+            skipped >= imported.length
+              ? `素材内容未变化，已跳过 ${skipped} 个模型 / 资源`
+              : importedPackCount > 1
+                ? `已导入 ${importedPackCount} 个角色包，共 ${imported.length} 个模型 / 资源${skippedSuffix}`
+                : `${imported[0]?.packName ?? planned[0].pack.name}：${imported.length} 个模型 / 资源已就绪${skippedSuffix}`
           onProgress({
             stage: 'done',
             current: totalEntries,
             total: totalEntries,
             message
           })
-          return imported
+          return packOutcome
         }
       }
     }
 
     const candidate: LocalModelCandidate = await findModelCandidate(tempRoot)
+    const contentHash = await hashDirectoryContent(tempRoot)
+    const existingMeta = await findModelByContentHash(modelsDir(), contentHash)
+    if (existingMeta) {
+      onProgress({
+        stage: 'done',
+        current: 1,
+        total: 1,
+        message: `素材内容未变化，已跳过：${existingMeta.name}`
+      })
+      return { imported: [toModelInfo(existingMeta)], skipped: 1 }
+    }
+
     onProgress({
       stage: 'validate',
       current: 1,
@@ -786,14 +867,15 @@ export async function importLocalModels(
       kind: candidate.kind,
       modelFile: candidate.modelFile,
       importedAt: Date.now(),
-      source: 'local'
+      source: 'local',
+      contentHash
     }
     if (candidate.atlasFile) meta.atlasFile = candidate.atlasFile
     await fs.writeFile(join(tempRoot, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
     await commitModel(tempRoot, id)
     committed = true
     onProgress({ stage: 'done', current: 1, total: 1, message: `${meta.name} 已就绪` })
-    return [toModelInfo(meta)]
+    return { imported: [toModelInfo(meta)], skipped: 0 }
   } finally {
     if (!committed) await fs.rm(tempRoot, { recursive: true, force: true })
   }
@@ -802,6 +884,7 @@ export async function importLocalModels(
 interface BatchImportSummary {
   imported: ModelInfo[]
   failed: Array<{ source: string; error: string }>
+  skipped: number
 }
 
 async function hasModelDirectly(dir: string): Promise<boolean> {
@@ -862,7 +945,9 @@ export async function importLocalBatchFolder(
     throw new Error('所选文件夹中没有找到 Live2D / Spine 模型')
   }
   const imported: ModelInfo[] = []
+  const seenIds = new Set<string>()
   const failed: Array<{ source: string; error: string }> = []
+  let skipped = 0
   for (let index = 0; index < modelRoots.length; index++) {
     const dir = modelRoots[index]
     onProgress({
@@ -872,12 +957,19 @@ export async function importLocalBatchFolder(
       message: `批量导入 ${index + 1}/${modelRoots.length}：${basename(dir)}`
     })
     try {
-      imported.push(...(await importLocalModels(dir, onProgress)))
+      const outcome = await importLocalModels(dir, onProgress)
+      for (const info of outcome.imported) {
+        if (!seenIds.has(info.id)) {
+          seenIds.add(info.id)
+          imported.push(info)
+        }
+      }
+      skipped += outcome.skipped
     } catch (error) {
       failed.push({ source: dir, error: errorText(error) })
     }
   }
-  return { imported, failed }
+  return { imported, failed, skipped }
 }
 
 export async function importLocalBatchFiles(
@@ -885,7 +977,9 @@ export async function importLocalBatchFiles(
   onProgress: ProgressCallback
 ): Promise<BatchImportSummary> {
   const imported: ModelInfo[] = []
+  const seenIds = new Set<string>()
   const failed: Array<{ source: string; error: string }> = []
+  let skipped = 0
   for (let index = 0; index < paths.length; index++) {
     const source = paths[index]
     onProgress({
@@ -895,10 +989,17 @@ export async function importLocalBatchFiles(
       message: `批量导入 ${index + 1}/${paths.length}：${basename(source)}`
     })
     try {
-      imported.push(...(await importLocalModels(source, onProgress)))
+      const outcome = await importLocalModels(source, onProgress)
+      for (const info of outcome.imported) {
+        if (!seenIds.has(info.id)) {
+          seenIds.add(info.id)
+          imported.push(info)
+        }
+      }
+      skipped += outcome.skipped
     } catch (error) {
       failed.push({ source, error: errorText(error) })
     }
   }
-  return { imported, failed }
+  return { imported, failed, skipped }
 }
